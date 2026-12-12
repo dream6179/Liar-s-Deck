@@ -227,6 +227,15 @@
     }
 
     _bindUiEvents() {
+      // First-interaction BGM split on Lobby:
+      // - Clicking【開始遊戲】directly unlocks & plays game BGM (never starts lobby BGM first)
+      // - Clicking any other Lobby button/input unlocks & plays lobby BGM
+      this.dom.screenLobby.addEventListener('click', (e) => {
+        const target = e.target.closest('button, input');
+        if (!target || target.id === 'btn-start-game') return;
+        this.audio.playBgm('lobby');
+      });
+
       // Avatar & Name
       this.dom.btnAvatarCycle.addEventListener('click', () => {
         this.playerAvatarIdx = (this.playerAvatarIdx + 1) % PLAYER_AVATARS.length;
@@ -388,6 +397,13 @@
         this.dom.mpJoinStatus.textContent = info.message;
       });
 
+      this.mp.on('message', (msg) => {
+        if (msg && (msg.type === 'GAME_START' || msg.type === 'MATCH_STARTED')) {
+          this._closeModal(this.dom.modalMultiplayer);
+          this.audio.playBgm('game');
+        }
+      });
+
       // Game Over Modal Actions
       this.dom.btnPlayAgain.addEventListener('click', () => {
         this._closeModal(this.dom.modalGameover);
@@ -414,7 +430,7 @@
     /* ==================== PWA & Share ==================== */
     _initPwa() {
       if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
       }
 
       window.addEventListener('beforeinstallprompt', (e) => {

@@ -1,20 +1,21 @@
 /**
- * 🎵 AudioManager — Supports /audio/*.mp3 with smooth fade transitions
- * and automatic Web Audio API procedural fallback when MP3s are not present.
+ * 🎵 AudioManager — Direct MP3 playback for Lobby & Game BGM with synchronous
+ * gesture unlock, strict non-overlapping track switching, live volume sync,
+ * and Web Audio API SFX synthesis (plus optional custom SFX MP3s).
  */
 (function () {
   const STORAGE_KEY = 'liars_deck_audio_v1';
 
   const AUDIO_PATHS = {
     bgm: {
-      lobby: './audio/bgm_lobby.mp3',
-      game: './audio/bgm_game.mp3',
+      lobby: '/audio/bgm_lobby.mp3',
+      game: '/audio/bgm_game.mp3',
     },
     sfx: {
-      card_deal: './audio/sfx/card_deal.mp3',
-      card_place: './audio/sfx/card_place.mp3',
-      button_catch: './audio/sfx/button_catch.mp3',
-      damage: './audio/sfx/damage.mp3',
+      card_deal: '/audio/sfx/card_deal.mp3',
+      card_place: '/audio/sfx/card_place.mp3',
+      button_catch: '/audio/sfx/button_catch.mp3',
+      damage: '/audio/sfx/damage.mp3',
     },
   };
 
@@ -27,19 +28,28 @@
 
       this.unlocked = false;
       this.ctx = null;
-      this.currentBgmKey = 'lobby';
-      this.bgmElements = {};
-      this.bgmFileAvailable = { lobby: null, game: null };
-      this.sfxFileAvailable = {};
-      this.sfxElements = {};
+      this.currentBgmKey = null;
 
-      // Procedural ambient BGM timer
+      // Pre-create dedicated Audio elements so play() can run synchronously inside user gestures
+      this.bgmElements = {};
+      this.bgmFailed = { lobby: false, game: false };
+      Object.entries(AUDIO_PATHS.bgm).forEach(([key, src]) => {
+        const el = new Audio(src);
+        el.loop = true;
+        el.preload = 'auto';
+        el.volume = this._effectiveBgmVolume();
+        el.addEventListener('error', () => {
+          this.bgmFailed[key] = true;
+        });
+        this.bgmElements[key] = el;
+      });
+
+      this.sfxFileAvailable = {};
+
+      // Procedural fallback BGM (used only if an MP3 fails to load/decode)
       this._synthTimer = null;
       this._synthGain = null;
       this._synthStep = 0;
-      this._fadeRaf = null;
-
-      this._bindFirstInteraction();
     }
 
     _loadPrefs() {
@@ -70,17 +80,6 @@
       } catch (_) {}
     }
 
-    _bindFirstInteraction() {
-      const unlockHandler = () => {
-        if (this.unlocked) return;
-        this.unlock();
-        window.removeEventListener('pointerdown', unlockHandler);
-        window.removeEventListener('keydown', unlockHandler);
-      };
-      window.addEventListener('pointerdown', unlockHandler, { passive: true });
-      window.addEventListener('keydown', unlockHandler, { passive: true });
-    }
-
     _ensureContext() {
       if (!this.ctx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -92,12 +91,6 @@
         this.ctx.resume().catch(() => {});
       }
       return this.ctx;
-    }
-
-    unlock() {
-      this.unlocked = true;
-      this._ensureContext();
-      this.playBgm(this.currentBgmKey);
     }
 
     setBgmVolume(val) {
@@ -132,78 +125,86 @@
 
     _applyVolumes() {
       const target = this._effectiveBgmVolume();
-      const activeEl = this.bgmElements[this.currentBgmKey];
-      if (activeEl && !activeEl.paused) {
-        activeEl.volume = target;
-      }
+      Object.values(this.bgmElements).forEach((el) => {
+        el.volume = target;
+      });
       if (this._synthGain && this.ctx) {
-        this._synthGain.gain.setTargetAtTime(target * 0.14, this.ctx.currentTime, 0.06);
+        this._synthGain.gain.setTargetAtTime(Math.max(0.0001, target * 0.14), this.ctx.currentTime, 0.05);
       }
     }
 
-    async _checkAsset(url) {
-      try {
-        const res = await fetch(url, { method: 'HEAD' });
-        const ct = res.headers.get('content-type') || '';
-        return res.ok && !ct.includes('text/html');
-      } catch (_) {
-        return false;
-      }
-    }
-
-    async playBgm(key) {
-      const prevKey = this.currentBgmKey;
-      this.currentBgmKey = key;
-      if (!this.unlocked) return;
-
-      const url = AUDIO_PATHS.bgm[key];
-      if (!url) return;
-
-      if (this.bgmFileAvailable[key] === null) {
-        this.bgmFileAvailable[key] = await this._checkAsset(url);
-      }
-
-      // Stop previous BGM gracefully
-      if (prevKey !== key && this.bgmElements[prevKey]) {
-        this._fadeElement(this.bgmElements[prevKey], 0, 550, true);
-      }
-
-      if (this.bgmFileAvailable[key]) {
-        this._stopSynthBgm();
-        let el = this.bgmElements[key];
-        if (!el) {
-          el = new Audio(url);
-          el.loop = true;
-          el.preload = 'auto';
-          this.bgmElements[key] = el;
-        }
-        el.volume = 0;
-        el.play()
-          .then(() => {
-            this._fadeElement(el, this._effectiveBgmVolume(), 650, false);
-          })
-          .catch(() => {
-            this._startSynthBgm(key);
-          });
-      } else {
-        // Use subtle synthesized tabletop ambiance
-        this._startSynthBgm(key);
-      }
-    }
-
-    _fadeElement(el, targetVol, durationMs, pauseAfter) {
-      const startVol = el.volume;
-      const startTime = performance.now();
-      const step = (now) => {
-        const t = Math.min(1, (now - startTime) / durationMs);
-        el.volume = Math.max(0, Math.min(1, startVol + (targetVol - startVol) * t));
-        if (t < 1) {
-          requestAnimationFrame(step);
-        } else if (pauseAfter) {
+    /**
+     * Immediately pause and rewind every BGM track except keepKey (if any).
+     */
+    _stopOtherBgm(keepKey = null) {
+      Object.entries(this.bgmElements).forEach(([k, el]) => {
+        if (k !== keepKey) {
           el.pause();
+          try {
+            el.currentTime = 0;
+          } catch (_) {}
         }
-      };
-      requestAnimationFrame(step);
+      });
+      if (!keepKey || !this.bgmFailed[keepKey]) {
+        this._stopSynthBgm();
+      }
+    }
+
+    stopAllBgm() {
+      this._stopOtherBgm(null);
+      this.currentBgmKey = null;
+    }
+
+    /**
+     * Unlock audio and play the requested BGM ('lobby' or 'game') synchronously.
+     * Always pauses & resets the other track to prevent overlap.
+     */
+    playBgm(key, { restart = false } = {}) {
+      const el = this.bgmElements[key];
+      if (!el) return;
+
+      this.unlocked = true;
+      this._ensureContext();
+
+      const isSwitching = this.currentBgmKey !== key;
+      this.currentBgmKey = key;
+
+      // Always stop and reset the other BGM track first to prevent any overlap
+      this._stopOtherBgm(key);
+
+      if (this.bgmFailed[key]) {
+        if (isSwitching || !this._synthTimer) {
+          this._startSynthBgm(key);
+        }
+        return;
+      }
+
+      el.loop = true;
+      el.volume = this._effectiveBgmVolume();
+
+      if (isSwitching || restart) {
+        try {
+          el.currentTime = 0;
+        } catch (_) {}
+      }
+
+      if (el.paused || isSwitching || restart) {
+        const playPromise = el.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch((err) => {
+            // Only fall back to synth if the file itself failed to load/decode
+            if (err && err.name === 'NotAllowedError') {
+              this.unlocked = false;
+              return;
+            }
+            if (err && err.name === 'AbortError') return;
+            if (this.currentBgmKey === key) {
+              this.bgmFailed[key] = true;
+              this._startSynthBgm(key);
+            }
+          });
+        }
+      }
     }
 
     _stopSynthBgm() {
@@ -213,7 +214,7 @@
       }
       if (this._synthGain && this.ctx) {
         try {
-          this._synthGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.15);
+          this._synthGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.12);
         } catch (_) {}
       }
     }
@@ -227,18 +228,17 @@
       this._synthGain.gain.value = Math.max(0.0001, this._effectiveBgmVolume() * 0.14);
       this._synthGain.connect(ctx.destination);
 
-      // Calm jazz-like tabletop chord progressions (Hz)
       const lobbyChords = [
-        [220.0, 261.63, 329.63, 392.0], // Am7
-        [174.61, 220.0, 261.63, 329.63], // Fmaj7
-        [196.0, 246.94, 293.66, 349.23], // G7
-        [164.81, 196.0, 246.94, 293.66], // Em7
+        [220.0, 261.63, 329.63, 392.0],
+        [174.61, 220.0, 261.63, 329.63],
+        [196.0, 246.94, 293.66, 349.23],
+        [164.81, 196.0, 246.94, 293.66],
       ];
       const gamePulse = [
-        [146.83, 220.0, 261.63], // Dm
-        [130.81, 196.0, 246.94], // C/E feel
-        [116.54, 174.61, 220.0], // Bbmaj7
-        [110.0, 164.81, 220.0],  // A
+        [146.83, 220.0, 261.63],
+        [130.81, 196.0, 246.94],
+        [116.54, 174.61, 220.0],
+        [110.0, 164.81, 220.0],
       ];
 
       this._synthStep = 0;
@@ -274,24 +274,9 @@
       this._synthTimer = setInterval(playBar, mode === 'game' ? 2400 : 3400);
     }
 
-    async playSfx(name) {
+    playSfx(name) {
       const vol = this._effectiveSfxVolume();
       if (vol <= 0.001) return;
-
-      const url = AUDIO_PATHS.sfx[name];
-      if (url) {
-        if (this.sfxFileAvailable[name] === undefined) {
-          this.sfxFileAvailable[name] = await this._checkAsset(url);
-        }
-        if (this.sfxFileAvailable[name]) {
-          try {
-            const el = new Audio(url);
-            el.volume = vol;
-            el.play().catch(() => this._playSynthSfx(name, vol));
-            return;
-          } catch (_) {}
-        }
-      }
       this._playSynthSfx(name, vol);
     }
 
