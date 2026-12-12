@@ -9,7 +9,7 @@
   const AUDIO_PATHS = {
     bgm: {
       lobby: '/audio/bgm_lobby.mp3',
-      game: '/audio/bgm_game.mp3',
+      game: '/audio/bgm_game.mp3?v=2',
     },
     sfx: {
       card_deal: '/audio/sfx/card_deal.mp3',
