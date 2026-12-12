@@ -1,0 +1,11 @@
+name = "liarsdeck-worker"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[[durable_objects.bindings]]
+name = "LIARS_ROOM"
+class_name = "LiarsDeckRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiarsDeckRoom"]
