@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#262B31">
+  <meta name="description" content="精簡版吹牛牌（Liar's Deck）— 中性沉穩桌遊質感的心理博弈卡牌網頁遊戲。4人心理對決、透視鏡、迴旋鏢與雙倍炸彈，支援單機 AI 與多人房間模式。">
+  <title>🃏 吹牛牌：心理博弈 | Liar's Deck</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Subtle tabletop noise & ambient shimmer backdrop -->
+  <div class="table-backdrop" aria-hidden="true">
+    <div class="ambient-glow ambient-glow--one"></div>
+    <div class="ambient-glow ambient-glow--two"></div>
+    <div class="floating-silhouettes">
+      <span class="silhouette s1">A</span>
+      <span class="silhouette s2">K</span>
+      <span class="silhouette s3">Q</span>
+      <span class="silhouette s4">🃏</span>
+    </div>
+  </div>
+
+  <!-- ==================== 1. LOBBY / TITLE SCREEN ==================== -->
+  <main id="screen-lobby" class="screen screen--active" aria-label="遊戲大廳">
+    <header class="lobby-topbar">
+      <div class="lobby-badge" title="離線就緒 / 桌遊模式">
+        <span class="emoji-icon" aria-hidden="true">🃏</span>
+        <span>LIAR'S DECK</span>
+      </div>
+      <div class="lobby-topbar-actions">
+        <button id="btn-lobby-mute" class="icon-btn" type="button" aria-label="切換靜音" title="切換靜音">
+          <span class="emoji-icon" id="lobby-mute-icon">🔊</span>
+        </button>
+        <button id="btn-lobby-settings" class="icon-btn" type="button" aria-label="開啟設定" title="系統設定">
+          <span class="emoji-icon">⚙️</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="lobby-center">
+      <div class="brand-emblem" aria-hidden="true">
+        <div class="emblem-card emblem-card--left">K</div>
+        <div class="emblem-card emblem-card--center"><span class="emoji-icon">🃏</span></div>
+        <div class="emblem-card emblem-card--right">Q</div>
+      </div>
+
+      <h1 class="game-title">吹牛牌：心理博弈</h1>
+      <p class="game-subtitle">真偽難辨的牌桌試探・每張蓋牌都是一場賭注</p>
+
+      <div class="lobby-profile-bar">
+        <button id="btn-avatar-cycle" class="avatar-picker-btn" type="button" title="點擊更換你的 Emoji 頭像">
+          <span class="emoji-icon avatar-preview" id="lobby-player-avatar">🎭</span>
+          <span class="avatar-picker-label">切換頭像</span>
+        </button>
+        <label class="player-name-wrap" for="input-player-name">
+          <span class="sr-only">玩家暱稱</span>
+          <input id="input-player-name" class="player-name-input" type="text" maxlength="10" value="你" placeholder="輸入暱稱">
+        </label>
+      </div>
+
+      <nav class="lobby-menu" aria-label="主選單">
+        <button id="btn-start-game" class="btn btn--primary btn--lg" type="button">
+          <span class="emoji-icon">🎮</span>
+          <span>開始遊戲</span>
+          <span class="btn-sub">1 玩家 vs 3 AI</span>
+        </button>
+
+        <button id="btn-multiplayer" class="btn btn--secondary btn--lg" type="button">
+          <span class="emoji-icon">🌐</span>
+          <span>多人遊戲</span>
+          <span class="btn-sub">建立 / 加入房間</span>
+        </button>
+
+        <div class="lobby-menu-row">
+          <button id="btn-how-to-play" class="btn btn--ghost" type="button">
+            <span class="emoji-icon">📖</span>
+            <span>遊戲說明</span>
+          </button>
+          <button id="btn-settings-bottom" class="btn btn--ghost" type="button">
+            <span class="emoji-icon">⚙️</span>
+            <span>系統設定</span>
+          </button>
+        </div>
+      </nav>
+
+      <footer class="lobby-footer">
+        <span>❤️ 每人 3 HP</span>
+        <span class="dot">·</span>
+        <span>🃏 24 張牌庫</span>
+        <span class="dot">·</span>
+        <span>🕵️ 🔄 💣 特殊功能牌</span>
+      </footer>
+    </section>
+  </main>
+
+  <!-- ==================== 2. IN-GAME TABLE SCREEN ==================== -->
+  <section id="screen-game" class="screen" aria-label="對戰牌桌" hidden>
+    <!-- Top HUD -->
+    <header class="game-hud">
+      <div class="hud-left">
+        <button id="btn-back-lobby" class="icon-btn icon-btn--sm" type="button" title="返回大廳" aria-label="返回大廳">
+          <span class="emoji-icon">🏠</span>
+        </button>
+        <div class="round-chip" id="hud-round">第 1 回合</div>
+      </div>
+
+      <div class="hud-center">
+        <div class="target-card-pill" aria-live="polite">
+          <span class="target-label">本回合指定牌</span>
+          <span class="target-card-badge" id="hud-target-card">A</span>
+        </div>
+        <div class="direction-pill" id="hud-direction" title="目前出牌順序">
+          <span class="direction-arrow" id="hud-direction-arrow">↻</span>
+          <span class="direction-text" id="hud-direction-text">順時針</span>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button id="btn-game-rules" class="icon-btn icon-btn--sm" type="button" title="遊戲說明" aria-label="遊戲說明">
+          <span class="emoji-icon">📖</span>
+        </button>
+        <button id="btn-game-settings" class="icon-btn icon-btn--sm" type="button" title="系統設定" aria-label="系統設定">
+          <span class="emoji-icon">⚙️</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 4-Seat Table Arena -->
+    <div class="table-layout">
+      <!-- Top AI Seat (Index 2) -->
+      <div class="seat-slot seat-slot--top" id="seat-2"></div>
+
+      <!-- Middle Row: Left AI (Index 1) + Center Play Area + Right AI (Index 3) -->
+      <div class="seat-slot seat-slot--left" id="seat-1"></div>
+
+      <div class="center-arena" id="center-arena">
+        <div class="arena-felt-ring">
+          <!-- Declaration & Status Banner -->
+          <div class="arena-status" id="arena-status" aria-live="polite">
+            <span class="arena-status-text" id="arena-status-text">準備發牌中…</span>
+          </div>
+
+          <!-- Center Card Stack / Showdown Reveal -->
+          <div class="arena-cards-stage" id="arena-cards-stage">
+            <div class="pile-display" id="pile-display">
+              <div class="pile-cards" id="pile-cards"></div>
+              <div class="pile-meta" id="pile-meta">桌面牌堆：0 張</div>
+            </div>
+            <div class="showdown-reveal" id="showdown-reveal" hidden>
+              <div class="showdown-cards" id="showdown-cards"></div>
+              <div class="showdown-verdict" id="showdown-verdict"></div>
+            </div>
+          </div>
+
+          <!-- 6-Second Challenge Countdown & Catch Button -->
+          <div class="challenge-bar" id="challenge-bar" hidden>
+            <div class="challenge-timer-track">
+              <div class="challenge-timer-fill" id="challenge-timer-fill"></div>
+            </div>
+            <div class="challenge-controls">
+              <span class="challenge-countdown-label">
+                <span class="emoji-icon">⏱️</span>
+                質疑倒數 <strong id="challenge-seconds">6.0</strong>s
+              </span>
+              <button id="btn-catch" class="btn btn--danger btn--catch" type="button">
+                <span class="emoji-icon">🚨</span>
+                <span>抓！（質疑）</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Action Log Micro Ticker -->
+          <div class="arena-log" id="arena-log" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <div class="seat-slot seat-slot--right" id="seat-3"></div>
+
+      <!-- Bottom Human Player Area (Index 0) -->
+      <div class="player-console" id="player-console">
+        <div class="player-console-header">
+          <div class="player-self-info" id="seat-0"></div>
+
+          <div class="player-turn-meta">
+            <div class="turn-timer-pill" id="turn-timer-pill" hidden>
+              <span class="emoji-icon">⏱️</span>
+              <span id="turn-timer-text">15s</span>
+              <div class="turn-timer-bar"><div class="turn-timer-fill" id="turn-timer-fill"></div></div>
+            </div>
+
+            <div class="player-action-buttons" id="player-action-buttons">
+              <button id="btn-use-skill" class="btn btn--skill" type="button" hidden>
+                <span class="emoji-icon" id="btn-skill-icon">🕵️</span>
+                <span id="btn-skill-label">發動技能</span>
+              </button>
+              <button id="btn-play-cards" class="btn btn--primary" type="button" disabled>
+                <span class="emoji-icon">🃏</span>
+                <span id="btn-play-label">蓋牌出牌</span>
+              </button>
+              <button id="btn-spectate-skip" class="btn btn--secondary" type="button" hidden>
+                <span class="emoji-icon">⏩</span>
+                <span>快轉結算</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="player-hand-hint" id="player-hand-hint">
+          點擊選擇 1～3 張牌蓋下，或單選功能牌發動技能
+        </div>
+
+        <div class="player-hand" id="player-hand" role="group" aria-label="你的手牌"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 3. SPYGLASS TARGET PICKER & PEEK OVERLAY ==================== -->
+  <div id="modal-spyglass-pick" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="spyglass-pick-title">
+    <div class="modal-card modal-card--sm">
+      <div class="modal-header">
+        <h2 id="spyglass-pick-title"><span class="emoji-icon">🕵️</span> 發動透視鏡</h2>
+        <button class="modal-close" type="button" data-close-modal="modal-spyglass-pick" aria-label="取消">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">選擇一名存活的對手，隨機偷看其 2 張手牌（持續 4 秒）：</p>
+        <div id="spyglass-target-list" class="target-picker-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-spyglass-view" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="spyglass-view-title">
+    <div class="modal-card modal-card--sm">
+      <div class="modal-header">
+        <h2 id="spyglass-view-title"><span class="emoji-icon">🕵️</span> 透視結果</h2>
+        <span class="peek-countdown-badge" id="peek-countdown-badge">4.0s</span>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc" id="spyglass-view-desc">你窺視了對手的手牌：</p>
+        <div id="spyglass-cards-preview" class="peek-cards-row"></div>
+        <div class="peek-progress-track"><div class="peek-progress-fill" id="peek-progress-fill"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 4. SETTINGS MODAL ==================== -->
+  <div id="modal-settings" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settings-title"><span class="emoji-icon">⚙️</span> 系統設定</h2>
+        <button class="modal-close" type="button" data-close-modal="modal-settings" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body settings-body">
+        <div class="settings-section">
+          <h3 class="settings-section-title"><span class="emoji-icon">🎵</span> 音訊與音量</h3>
+
+          <div class="setting-row">
+            <label for="slider-bgm" class="setting-label">
+              <span><span class="emoji-icon">🎶</span> BGM 背景音樂</span>
+              <strong id="val-bgm">50%</strong>
+            </label>
+            <input id="slider-bgm" class="range-slider" type="range" min="0" max="100" value="50">
+          </div>
+
+          <div class="setting-row">
+            <label for="slider-sfx" class="setting-label">
+              <span><span class="emoji-icon">🔊</span> SFX 互動音效</span>
+              <strong id="val-sfx">80%</strong>
+            </label>
+            <input id="slider-sfx" class="range-slider" type="range" min="0" max="100" value="80">
+          </div>
+
+          <div class="setting-toggle-row">
+            <span><span class="emoji-icon">🔇</span> 靜音總開關</span>
+            <label class="toggle-switch">
+              <input id="toggle-mute" type="checkbox">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <p class="setting-hint">支援自動讀取 <code>/audio/bgm_lobby.mp3</code>、<code>bgm_game.mp3</code> 與 <code>/audio/sfx/</code> 音檔；未放置音檔時自動以內建合成音效播放。</p>
+        </div>
+
+        <div class="settings-section">
+          <h3 class="settings-section-title"><span class="emoji-icon">📱</span> 系統與社群</h3>
+          <div class="settings-actions">
+            <button id="btn-install-pwa" class="btn btn--secondary btn--full" type="button">
+              <span class="emoji-icon">📲</span>
+              <span id="install-pwa-text">安裝應用程式（Install PWA）</span>
+            </button>
+            <p id="install-pwa-status" class="setting-status-note"></p>
+
+            <button id="btn-share-game" class="btn btn--ghost btn--full" type="button">
+              <span class="emoji-icon">📤</span>
+              <span>分享遊戲</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 5. HOW TO PLAY MODAL ==================== -->
+  <div id="modal-rules" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="rules-title">
+    <div class="modal-card modal-card--lg">
+      <div class="modal-header">
+        <h2 id="rules-title"><span class="emoji-icon">📖</span> 遊戲說明</h2>
+        <button class="modal-close" type="button" data-close-modal="modal-rules" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-tabs" role="tablist">
+        <button class="tab-btn tab-btn--active" type="button" role="tab" aria-selected="true" data-tab="rules-basic">🃏 基礎規則</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="rules-hp">❤️ 扣血機制</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="rules-special">✨ 特殊功能牌</button>
+      </div>
+      <div class="modal-body rules-body">
+        <!-- Tab 1 -->
+        <div id="tab-rules-basic" class="tab-panel tab-panel--active">
+          <div class="rule-highlight-grid">
+            <div class="rule-stat-box">
+              <span class="rule-stat-emoji">🃏</span>
+              <strong>24 張精簡牌庫</strong>
+              <p>A × 6、K × 6、Q × 6、Joker 鬼牌 × 2、特殊功能牌 × 4</p>
+            </div>
+            <div class="rule-stat-box">
+              <span class="rule-stat-emoji">🖐️</span>
+              <strong>每回合發滿 5 張</strong>
+              <p>每次開牌結算後清空桌面，重新隨機指定目標牌（A / K / Q）</p>
+            </div>
+            <div class="rule-stat-box">
+              <span class="rule-stat-emoji">⏱️</span>
+              <strong>15 秒出牌 / 6 秒質疑</strong>
+              <p>輪到你時選取 1～3 張蓋牌出牌，其他玩家有 6 秒可按【抓！】</p>
+            </div>
+          </div>
+          <ul class="rule-list">
+            <li>你可以誠實打出指定目標牌，也可以混入假牌或功能牌虛張聲勢。</li>
+            <li><strong>🃏 Joker（鬼牌）</strong>為萬用真牌，在任何回合都視為符合指定牌面的真牌。</li>
+            <li>若 6 秒內無人按下【抓！】，出牌者安全過關，輪到下一位玩家繼續蓋牌。</li>
+          </ul>
+        </div>
+
+        <!-- Tab 2 -->
+        <div id="tab-rules-hp" class="tab-panel" hidden>
+          <div class="hp-flow-cards">
+            <div class="hp-card hp-card--init">
+              <div class="hp-card-icon">❤️❤️❤️</div>
+              <h4>初始血量：3 點 HP</h4>
+              <p>每位玩家開局擁有 3 顆生命值，歸零即刻淘汰出局，最後存活者獲勝。</p>
+            </div>
+            <div class="hp-card hp-card--caught">
+              <div class="hp-card-icon">🚨 → 💔</div>
+              <h4>抓到吹牛（含假牌 / 功能牌）</h4>
+              <p>只要翻開的牌中包含任一張非目標牌（含所有特殊功能牌），<strong>出牌者扣 1 HP</strong>；若其中混有 <strong>💣 雙倍炸彈</strong>，懲罰加倍<strong>扣 2 HP</strong>！</p>
+            </div>
+            <div class="hp-card hp-card--safe">
+              <div class="hp-card-icon">✅ → 💔</div>
+              <h4>冤枉好人（全為真牌 / 鬼牌）</h4>
+              <p>若翻開的牌全數為指定牌面或 🃏 鬼牌，則由<strong>按下【抓！】的質疑者扣 1 HP</strong>。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3 -->
+        <div id="tab-rules-special" class="tab-panel" hidden>
+          <p class="modal-desc">以下 3 種特殊功能牌（共 4 張），若在蓋牌階段被質疑翻開，<strong>一律視為假牌</strong>：</p>
+          <div class="special-cards-list">
+            <div class="special-item">
+              <div class="mini-ivory-card">
+                <span class="mini-card-emoji">🕵️</span>
+                <span class="mini-card-name">透視鏡</span>
+              </div>
+              <div class="special-info">
+                <h4>🕵️ 透視鏡 <span class="badge-count">× 2 張</span></h4>
+                <p><strong>使用時機：</strong>輪到你蓋牌前，單選並點擊【發動透視鏡】明牌使用。</p>
+                <p><strong>效果：</strong>指定一名存活對手，隨機偷看其 2 張手牌（持續 4 秒），掌握後續抓包情報。</p>
+              </div>
+            </div>
+
+            <div class="special-item">
+              <div class="mini-ivory-card">
+                <span class="mini-card-emoji">🔄</span>
+                <span class="mini-card-name">迴旋鏢</span>
+              </div>
+              <div class="special-info">
+                <h4>🔄 迴旋鏢 <span class="badge-count">× 1 張</span></h4>
+                <p><strong>使用時機：</strong>輪到你蓋牌前，單選並點擊【發動迴旋鏢】明牌使用。</p>
+                <p><strong>效果：</strong>立即反轉全場出牌順序（順時針 ↔ 逆時針），並將你本回合出牌限時縮短為 <strong>8 秒</strong>。</p>
+              </div>
+            </div>
+
+            <div class="special-item">
+              <div class="mini-ivory-card mini-ivory-card--bomb">
+                <span class="mini-card-emoji">💣</span>
+                <span class="mini-card-name">雙倍炸彈</span>
+              </div>
+              <div class="special-info">
+                <h4>💣 雙倍炸彈 <span class="badge-count">× 1 張</span></h4>
+                <p><strong>使用時機：</strong>蓋牌階段混入 1～3 張牌中蓋下出牌。</p>
+                <p><strong>效果：</strong>若安全過關無事發生（成功甩掉燙手山芋）；若被質疑抓包，<strong>扣血懲罰加倍（扣 2 HP）</strong>！</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 6. MULTIPLAYER ROOM MODAL ==================== -->
+  <div id="modal-multiplayer" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="mp-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="mp-title"><span class="emoji-icon">🌐</span> 多人遊戲房間</h2>
+        <button class="modal-close" type="button" data-close-modal="modal-multiplayer" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-tabs" role="tablist">
+        <button class="tab-btn tab-btn--active" type="button" role="tab" aria-selected="true" data-mp-tab="mp-create">🏠 建立房間</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-mp-tab="mp-join">🔑 加入房間</button>
+      </div>
+      <div class="modal-body">
+        <div id="tab-mp-create" class="mp-panel">
+          <p class="modal-desc">建立專屬 4 碼房號邀請好友連線，已預留 WebSocket / Cloudflare Durable Objects 即時同步接口。</p>
+          <div class="room-code-box">
+            <span class="room-code-label">房間代碼</span>
+            <div class="room-code-value" id="mp-room-code">----</div>
+            <div class="room-code-actions">
+              <button id="btn-mp-generate" class="btn btn--secondary btn--sm" type="button">🎲 產生房號</button>
+              <button id="btn-mp-copy-code" class="btn btn--ghost btn--sm" type="button" disabled>📋 複製房號</button>
+            </div>
+          </div>
+
+          <div class="mp-endpoint-field">
+            <label for="input-ws-url" class="setting-label">
+              <span>🔌 WebSocket 伺服器位址（選填）</span>
+            </label>
+            <input id="input-ws-url" class="text-input" type="url" placeholder="wss://your-worker.workers.dev/room/">
+          </div>
+
+          <div class="mp-status-box" id="mp-create-status">尚未建立連線。點擊「建立並連線」或直接與 AI 練習。</div>
+
+          <div class="mp-footer-actions">
+            <button id="btn-mp-host-connect" class="btn btn--primary" type="button">🚀 建立並等待玩家</button>
+            <button id="btn-mp-start-ai-fill" class="btn btn--ghost" type="button">🤖 以 AI 補位開局</button>
+          </div>
+        </div>
+
+        <div id="tab-mp-join" class="mp-panel" hidden>
+          <p class="modal-desc">輸入房主提供的 4 碼英數字房號加入對戰：</p>
+          <div class="join-code-wrap">
+            <label for="input-join-code" class="sr-only">4 碼房號</label>
+            <input id="input-join-code" class="join-code-input" type="text" maxlength="4" placeholder="例如 A7K9" autocomplete="off">
+          </div>
+          <div class="mp-status-box" id="mp-join-status">輸入 4 碼房號後即可連線加入。</div>
+          <div class="mp-footer-actions">
+            <button id="btn-mp-join-connect" class="btn btn--primary btn--full" type="button">🔑 加入房間</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 7. GAME OVER / RESULT MODAL ==================== -->
+  <div id="modal-gameover" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="gameover-banner">
+    <div class="modal-card modal-card--lg gameover-card">
+      <div class="gameover-header" id="gameover-header">
+        <div class="gameover-crown" id="gameover-crown">🏆</div>
+        <div class="gameover-badge" id="gameover-badge">VICTORY</div>
+        <h2 id="gameover-banner">勝利！你是最終贏家</h2>
+        <p class="gameover-champion" id="gameover-champion">冠軍：🎭 你</p>
+      </div>
+
+      <div class="modal-body">
+        <h3 class="stats-heading"><span class="emoji-icon">📊</span> 本局戰績統計表</h3>
+        <div class="stats-table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>排名</th>
+                <th>玩家</th>
+                <th title="成功抓到吹牛次數">🎯 抓包</th>
+                <th title="成功偷雞過關次數">🎭 偷雞</th>
+                <th title="造成 / 承受傷害">💥 輸出 / 承傷</th>
+              </tr>
+            </thead>
+            <tbody id="gameover-stats-body"></tbody>
+          </table>
+        </div>
+
+        <div class="gameover-awards" id="gameover-awards"></div>
+
+        <div class="gameover-actions">
+          <button id="btn-play-again" class="btn btn--primary" type="button">
+            <span class="emoji-icon">🔁</span>
+            <span>再來一局</span>
+          </button>
+          <button id="btn-share-result" class="btn btn--secondary" type="button">
+            <span class="emoji-icon">📤</span>
+            <span>分享戰績</span>
+          </button>
+          <button id="btn-result-lobby" class="btn btn--ghost" type="button">
+            <span class="emoji-icon">🏠</span>
+            <span>返回大廳</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="./js/audio.js"></script>
+  <script src="./js/multiplayer.js"></script>
+  <script src="./js/ai.js"></script>
+  <script src="./js/game.js"></script>
+</body>
+</html>
