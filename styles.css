@@ -1906,6 +1906,83 @@ button {
   min-width: 150px;
 }
 
+.room-code-box--compact {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.mp-roster-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.mp-roster-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.mp-roster-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-deep);
+  border: 1px solid var(--border-subtle);
+}
+
+.mp-roster-item--self {
+  border-color: var(--accent-gold-border);
+  background: rgba(185, 107, 40, 0.1);
+}
+
+.mp-roster-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.mp-roster-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mp-role-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-gold-soft);
+  color: #8C4A12;
+}
+
+.mp-role-pill--self {
+  background: var(--safe-soft);
+  color: #1F5E3E;
+}
+
+.mp-role-pill--offline {
+  background: var(--danger-soft);
+  color: #962727;
+}
+
+.seat-slot--empty {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* ==================== 7. GAME OVER MODAL ==================== */
 .gameover-header {
   padding: 24px 20px 18px;

@@ -79,11 +79,20 @@
       this.selectedCardIds = new Set();
       this.lastResultText = '';
 
+      // Online Durable Objects multiplayer state
+      this.isOnlineMode = false;
+      this.onlineHand = [];
+      this.onlineRoomState = null;
+      this.onlineClockOffsetMs = 0;
+      this.onlineDeadlineInterval = null;
+      this.onlineSpeechByPlayer = {};
+
       this._cacheDom();
       this._loadProfile();
       this._bindUiEvents();
       this._initPwa();
       this._syncAudioUi();
+      this._initMultiplayerDefaults();
       if (this.dom.bgmStatusNote && typeof this.audio.onStatus === 'function') {
         this.audio.onStatus((text) => {
           this.dom.bgmStatusNote.textContent = text;
@@ -182,6 +191,17 @@
         peekProgressFill: document.getElementById('peek-progress-fill'),
 
         // Multiplayer
+        mpTabsBar: document.getElementById('mp-tabs-bar'),
+        mpSetupView: document.getElementById('mp-setup-view'),
+        mpWaitingRoom: document.getElementById('mp-waiting-room'),
+        mpLiveRoomCode: document.getElementById('mp-live-room-code'),
+        btnMpLiveCopy: document.getElementById('btn-mp-live-copy'),
+        btnMpLiveInvite: document.getElementById('btn-mp-live-invite'),
+        mpRosterCount: document.getElementById('mp-roster-count'),
+        mpRosterList: document.getElementById('mp-roster-list'),
+        mpWaitingStatus: document.getElementById('mp-waiting-status'),
+        btnMpStartOnline: document.getElementById('btn-mp-start-online'),
+        btnMpLeaveRoom: document.getElementById('btn-mp-leave-room'),
         mpRoomCode: document.getElementById('mp-room-code'),
         btnMpGenerate: document.getElementById('btn-mp-generate'),
         btnMpCopyCode: document.getElementById('btn-mp-copy-code'),
@@ -335,35 +355,37 @@
       // Multiplayer Modal Tabs & Controls
       document.querySelectorAll('[data-mp-tab]').forEach((tabBtn) => {
         tabBtn.addEventListener('click', () => {
-          const target = tabBtn.getAttribute('data-mp-tab');
-          document.querySelectorAll('[data-mp-tab]').forEach((b) => {
-            const active = b === tabBtn;
-            b.classList.toggle('tab-btn--active', active);
-            b.setAttribute('aria-selected', active ? 'true' : 'false');
-          });
-          document.getElementById('tab-mp-create').hidden = target !== 'mp-create';
-          document.getElementById('tab-mp-join').hidden = target !== 'mp-join';
+          this._selectMpTab(tabBtn.getAttribute('data-mp-tab'));
         });
+      });
+
+      this.dom.inputWsUrl.addEventListener('change', () => {
+        this.mp.saveEndpoint(this.dom.inputWsUrl.value);
+      });
+
+      // Restrict join code input to digits only
+      this.dom.inputJoinCode.addEventListener('input', (e) => {
+        e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
       });
 
       this.dom.btnMpGenerate.addEventListener('click', () => {
         const code = window.MultiplayerClient.generateRoomCode();
         this.dom.mpRoomCode.textContent = code;
         this.dom.btnMpCopyCode.disabled = false;
-        this.dom.mpCreateStatus.textContent = `已產生房間代碼 ${code}，可複製分享給好友或直接連線。`;
+        this.dom.mpCreateStatus.textContent = `已產生 4 碼數字房號 ${code}，可複製分享給好友或直接連線。`;
         this.audio.playSfx('card_deal');
       });
 
       this.dom.btnMpCopyCode.addEventListener('click', () => {
         const code = this.dom.mpRoomCode.textContent;
         if (code && code !== '----') {
-          this._copyText(code, `已複製房號 ${code}！`);
+          this._copyText(code, `📋 已複製房號 ${code}！`);
         }
       });
 
       this.dom.btnMpHostConnect.addEventListener('click', () => {
         let code = this.dom.mpRoomCode.textContent;
-        if (!code || code === '----') {
+        if (!window.MultiplayerClient.isValidRoomCode(code)) {
           code = window.MultiplayerClient.generateRoomCode();
           this.dom.mpRoomCode.textContent = code;
           this.dom.btnMpCopyCode.disabled = false;
@@ -379,14 +401,17 @@
 
       this.dom.btnMpStartAiFill.addEventListener('click', () => {
         const code = this.dom.mpRoomCode.textContent;
+        if (this.mp.connected) this.mp.disconnect({ silent: true });
+        this._setMpWaitingView(false);
         this._closeModal(this.dom.modalMultiplayer);
-        this.startNewGame(code && code !== '----' ? code : null);
+        this.startNewGame(window.MultiplayerClient.isValidRoomCode(code) ? code : null);
       });
 
       this.dom.btnMpJoinConnect.addEventListener('click', () => {
-        const code = this.dom.inputJoinCode.value.trim().toUpperCase();
-        if (code.length !== 4) {
-          this.dom.mpJoinStatus.textContent = '請輸入完整的 4 碼英數字房號。';
+        const code = this.dom.inputJoinCode.value.replace(/\D/g, '').trim();
+        this.dom.inputJoinCode.value = code;
+        if (!window.MultiplayerClient.isValidRoomCode(code)) {
+          this.dom.mpJoinStatus.textContent = '請輸入完整的 4 碼數字房號（例如 0482）。';
           return;
         }
         this.mp.connect({
@@ -398,20 +423,53 @@
         });
       });
 
+      // Live Waiting Room Controls
+      this.dom.btnMpLiveCopy.addEventListener('click', () => {
+        const code = this.mp.roomCode || this.dom.mpLiveRoomCode.textContent;
+        if (code && code !== '----') {
+          this._copyText(code, `📋 已複製房號 ${code}！`);
+        }
+      });
+
+      this.dom.btnMpLiveInvite.addEventListener('click', () => {
+        this._shareRoomInvite();
+      });
+
+      this.dom.btnMpStartOnline.addEventListener('click', () => {
+        this.mp.startGame();
+      });
+
+      this.dom.btnMpLeaveRoom.addEventListener('click', () => {
+        this._leaveOnlineRoom();
+      });
+
       this.mp.on('status', (info) => {
         this.dom.mpCreateStatus.textContent = info.message;
         this.dom.mpJoinStatus.textContent = info.message;
+        if (this.dom.mpWaitingStatus) {
+          this.dom.mpWaitingStatus.textContent = info.message;
+        }
       });
 
       this.mp.on('message', (msg) => {
-        if (msg && (msg.type === 'GAME_START' || msg.type === 'MATCH_STARTED')) {
-          this._closeModal(this.dom.modalMultiplayer);
-          this.audio.playBgm('game');
-        }
+        this._handleOnlineMessage(msg);
+      });
+
+      this.mp.on('close', (info) => {
+        this._handleOnlineDisconnect(info);
       });
 
       // Game Over Modal Actions
       this.dom.btnPlayAgain.addEventListener('click', () => {
+        if (this.isOnlineMode) {
+          if (this.onlineRoomState && this.onlineRoomState.hostId === this.mp.playerId) {
+            this._closeModal(this.dom.modalGameover);
+            this.mp.startGame();
+          } else {
+            this.showToast('⏳ 等待房主點擊「再來一局」開始新對局…', 'gold');
+          }
+          return;
+        }
         this._closeModal(this.dom.modalGameover);
         this.startNewGame(this.state?.roomCode || null);
       });
@@ -550,12 +608,92 @@
     }
 
     _openMultiplayerModal() {
-      if (this.dom.mpRoomCode.textContent === '----') {
-        const code = window.MultiplayerClient.generateRoomCode();
-        this.dom.mpRoomCode.textContent = code;
-        this.dom.btnMpCopyCode.disabled = false;
+      if (this.mp.connected && this.onlineRoomState && this.onlineRoomState.phase === 'WAITING') {
+        this._setMpWaitingView(true);
+        this._renderOnlineWaitingRoom();
+      } else {
+        this._setMpWaitingView(false);
+        if (!window.MultiplayerClient.isValidRoomCode(this.dom.mpRoomCode.textContent)) {
+          const code = window.MultiplayerClient.generateRoomCode();
+          this.dom.mpRoomCode.textContent = code;
+          this.dom.btnMpCopyCode.disabled = false;
+        }
       }
       this._openModal(this.dom.modalMultiplayer);
+    }
+
+    _initMultiplayerDefaults() {
+      if (this.dom.inputWsUrl && this.mp.endpoint) {
+        this.dom.inputWsUrl.value = this.mp.endpoint;
+      }
+
+      // Support invite links like ?room=0482&ws=wss://...
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const wsParam = params.get('ws');
+        if (wsParam && this.dom.inputWsUrl) {
+          this.dom.inputWsUrl.value = wsParam;
+          this.mp.saveEndpoint(wsParam);
+        }
+        const roomParam = (params.get('room') || '').replace(/\D/g, '');
+        if (window.MultiplayerClient.isValidRoomCode(roomParam)) {
+          this.dom.inputJoinCode.value = roomParam;
+          this._selectMpTab('mp-join');
+          this._openModal(this.dom.modalMultiplayer);
+          this.dom.mpJoinStatus.textContent = `已從邀請連結填入 4 碼房號 ${roomParam}，點擊「加入房間」即可連線！`;
+        }
+      } catch (_) {}
+    }
+
+    _selectMpTab(target) {
+      document.querySelectorAll('[data-mp-tab]').forEach((b) => {
+        const active = b.getAttribute('data-mp-tab') === target;
+        b.classList.toggle('tab-btn--active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      document.getElementById('tab-mp-create').hidden = target !== 'mp-create';
+      document.getElementById('tab-mp-join').hidden = target !== 'mp-join';
+    }
+
+    _setMpWaitingView(isConnectedWaiting) {
+      if (this.dom.mpTabsBar) this.dom.mpTabsBar.hidden = isConnectedWaiting;
+      if (this.dom.mpSetupView) this.dom.mpSetupView.hidden = isConnectedWaiting;
+      if (this.dom.mpWaitingRoom) this.dom.mpWaitingRoom.hidden = !isConnectedWaiting;
+    }
+
+    _leaveOnlineRoom() {
+      this.mp.disconnect({ clearSession: true });
+      this.isOnlineMode = false;
+      this.onlineRoomState = null;
+      this.onlineHand = [];
+      this.onlineSpeechByPlayer = {};
+      this._setMpWaitingView(false);
+      this.showToast('🚪 已離開多人房間', 'gold');
+    }
+
+    async _shareRoomInvite() {
+      const code = this.mp.roomCode || this.dom.mpLiveRoomCode.textContent;
+      if (!window.MultiplayerClient.isValidRoomCode(code)) return;
+
+      const inviteUrl = new URL(window.location.origin + window.location.pathname);
+      inviteUrl.searchParams.set('room', code);
+      const endpoint = (this.dom.inputWsUrl.value || this.mp.endpoint || '').trim();
+      if (endpoint) inviteUrl.searchParams.set('ws', endpoint);
+
+      const urlStr = inviteUrl.toString();
+      if (navigator.share) {
+        try {
+          await navigator.share({
+            title: `🃏 加入吹牛牌房間 ${code}`,
+            text: `房號 ${code}｜快來一起玩《吹牛牌：心理博弈》！`,
+            url: urlStr,
+          });
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+      this._copyText(urlStr, `🔗 已複製房間 ${code} 邀請連結！`);
     }
 
     showToast(message, variant = '') {
@@ -598,12 +736,545 @@
         clearInterval(this.peekInterval);
         this.peekInterval = null;
       }
+      if (this.onlineDeadlineInterval) {
+        clearInterval(this.onlineDeadlineInterval);
+        this.onlineDeadlineInterval = null;
+      }
+    }
+
+    /* ==================== Online Durable Objects Protocol ==================== */
+    _handleOnlineMessage(msg) {
+      if (!msg || typeof msg.type !== 'string') return;
+      const payload = msg.payload || {};
+
+      switch (msg.type) {
+        case 'WELCOME':
+          this.isOnlineMode = true;
+          this.dom.mpLiveRoomCode.textContent = payload.roomCode || this.mp.roomCode || '----';
+          this._setMpWaitingView(true);
+          this.showToast(
+            payload.reconnected
+              ? `🔄 已重新連線至房間 ${payload.roomCode}`
+              : `🌐 已加入房間 ${payload.roomCode}`,
+            'safe'
+          );
+          break;
+
+        case 'ROOM_STATE':
+          this._syncOnlineRoomState(payload);
+          break;
+
+        case 'PRIVATE_HAND':
+          this.onlineHand = Array.isArray(payload.hand) ? payload.hand : [];
+          // Prune any selected card IDs that are no longer in our hand
+          const validIds = new Set(this.onlineHand.map((c) => c.id));
+          for (const id of Array.from(this.selectedCardIds)) {
+            if (!validIds.has(id)) this.selectedCardIds.delete(id);
+          }
+          if (this.isOnlineMode && this.state && this.state.players[0]) {
+            this.state.players[0].hand = this.onlineHand;
+            this._renderHumanConsole();
+          }
+          break;
+
+        case 'GAME_START':
+          this.isOnlineMode = true;
+          this.onlineSpeechByPlayer = {};
+          this.selectedCardIds.clear();
+          this._closeModal(this.dom.modalMultiplayer);
+          this._closeModal(this.dom.modalGameover);
+          this.dom.screenLobby.hidden = true;
+          this.dom.screenGame.hidden = false;
+          this.dom.btnSpectateSkip.hidden = true;
+          this.dom.showdownReveal.hidden = true;
+          this.dom.pileDisplay.hidden = false;
+          this.audio.playBgm('game');
+          break;
+
+        case 'ROUND_START':
+          this.onlineSpeechByPlayer = {};
+          this.selectedCardIds.clear();
+          this.dom.showdownReveal.hidden = true;
+          this.dom.pileDisplay.hidden = false;
+          this.dom.challengeBar.hidden = true;
+          this.audio.playSfx('card_deal');
+          this._setArenaStatus(`第 ${payload.roundNumber} 回合・指定牌面為【${payload.targetRank}】`);
+          this._setArenaLog('系統已為存活玩家發滿 5 張新牌，心理博弈開始！');
+          this.dom.hudTargetCard.classList.remove('pulse-target');
+          void this.dom.hudTargetCard.offsetWidth;
+          this.dom.hudTargetCard.classList.add('pulse-target');
+          break;
+
+        case 'ROUND_REDEAL':
+          this.showToast('🃏 手牌已出清，系統重新發牌！', 'gold');
+          break;
+
+        case 'SKILL_USED': {
+          const actor = this._findOnlinePlayer(payload.playerId);
+          const actorLabel = actor ? `${actor.avatar} ${actor.name}` : '玩家';
+          this.audio.playSfx('skill');
+          if (payload.kind === 'spyglass') {
+            const target = this._findOnlinePlayer(payload.targetId);
+            const targetName = target ? target.name : '對手';
+            this.onlineSpeechByPlayer[payload.playerId] = {
+              text: `🕵️ 偷看 ${targetName}！`,
+              type: 'skill',
+            };
+            this.showToast(`🕵️ ${actorLabel} 對 ${targetName} 發動了透視鏡！`, 'gold');
+            this._setArenaLog(`${actorLabel} 明牌使用【🕵️ 透視鏡】偷看了 ${targetName} 的 ${payload.peekCount || 2} 張牌。`);
+          } else if (payload.kind === 'boomerang') {
+            const dirLabel = payload.direction === 1 ? '順時針 ↻' : '逆時針 ↺';
+            this.onlineSpeechByPlayer[payload.playerId] = {
+              text: '🔄 反轉順序！',
+              type: 'skill',
+            };
+            this.showToast(`🔄 ${actorLabel} 發動迴旋鏢！順序反轉為「${dirLabel}」，出牌限時縮短為 8 秒`, 'gold');
+            this._setArenaLog(`${actorLabel} 明牌使用【🔄 迴旋鏢】，出牌順序改為 ${dirLabel}！`);
+          }
+          break;
+        }
+
+        case 'SPYGLASS_RESULT':
+          this._showOnlineSpyglassPeek(payload);
+          break;
+
+        case 'CARDS_PLAYED':
+        case 'AUTO_PLAY': {
+          const actor = this._findOnlinePlayer(payload.playerId);
+          const actorLabel = actor ? `${actor.avatar} ${actor.name}` : '玩家';
+          this.audio.playSfx('card_place');
+          this.onlineSpeechByPlayer[payload.playerId] = {
+            text: `宣告出了 ${payload.count} 張 ${payload.targetRank}`,
+            type: '',
+          };
+          if (msg.type === 'AUTO_PLAY' && payload.playerId === this.mp.playerId) {
+            this.showToast('⏱️ 出牌超時，伺服器已自動蓋出 1 張牌', 'danger');
+          }
+          this._setArenaStatus(`${actorLabel} 宣告出了 ${payload.count} 張【${payload.targetRank}】`);
+          this._setArenaLog(
+            payload.remainingCards === 0
+              ? `${actorLabel} 已打光手牌！這是最後一次抓包機會！`
+              : '6 秒質疑階段：懷疑吹牛就按下【🚨 抓！】'
+          );
+          break;
+        }
+
+        case 'CHALLENGE_EXPIRED': {
+          const actor = this._findOnlinePlayer(payload.actorId);
+          const actorLabel = actor ? `${actor.avatar} ${actor.name}` : '出牌者';
+          this._setArenaLog(`無人質疑，${actorLabel} 安全過關！`);
+          break;
+        }
+
+        case 'SHOWDOWN_RESULT':
+          this._showOnlineShowdown(payload);
+          break;
+
+        case 'GAME_OVER':
+          this._showOnlineGameOver(payload);
+          break;
+
+        case 'ERROR':
+          this.showToast(`⚠️ ${payload.message || payload.code || '操作失敗'}`, 'danger');
+          break;
+      }
+    }
+
+    _handleOnlineDisconnect(info) {
+      if (this.onlineDeadlineInterval) {
+        clearInterval(this.onlineDeadlineInterval);
+        this.onlineDeadlineInterval = null;
+      }
+      if (!this.isOnlineMode) return;
+      this.showToast(
+        info && info.reason ? `⚠️ 連線中斷：${info.reason}` : '⚠️ 已與多人房間斷開連線',
+        'danger'
+      );
+      if (this.dom.screenGame.hidden) {
+        this._setMpWaitingView(false);
+      }
+    }
+
+    _findOnlinePlayer(playerId) {
+      return this.onlineRoomState?.players?.find((p) => p.id === playerId) || null;
+    }
+
+    _mapOnlinePlayersToSeats(roomPlayers, myId) {
+      // Rotate player list so local player is always at seat 0 (Bottom),
+      // and opponents preserve clockwise order around the table.
+      const myIdx = roomPlayers.findIndex((p) => p.id === myId);
+      const rotated =
+        myIdx === -1
+          ? roomPlayers.slice()
+          : [...roomPlayers.slice(myIdx), ...roomPlayers.slice(0, myIdx)];
+
+      const toSeatObj = (p, seatIndex, isMe) => {
+        const speech = this.onlineSpeechByPlayer[p.id] || { text: '', type: '' };
+        const traitParts = [];
+        if (p.isHost) traitParts.push('👑 房主');
+        if (!p.connected) traitParts.push('離線');
+        return {
+          id: p.id,
+          seatIndex,
+          name: p.name,
+          avatar: p.avatar,
+          trait: traitParts.join(' · ') || '連線玩家',
+          isHuman: isMe,
+          hp: p.hp,
+          alive: p.isAlive,
+          connected: p.connected,
+          cardCount: p.cardCount,
+          hand: isMe ? this.onlineHand : [],
+          speech: speech.text,
+          speechType: speech.type,
+          eliminatedOrder: p.eliminatedOrder,
+          stats: p.stats || { catches: 0, bluffsPassed: 0, damageDealt: 0, damageTaken: 0 },
+        };
+      };
+
+      const slots = [null, null, null, null];
+      if (rotated[0]) slots[0] = toSeatObj(rotated[0], 0, true);
+      const opponents = rotated.slice(1);
+
+      if (opponents.length === 1) {
+        // 2-player: opponent sits directly across at Top (seat 2)
+        slots[2] = toSeatObj(opponents[0], 2, false);
+      } else if (opponents.length === 2) {
+        // 3-player clockwise: Bottom(0) -> Left(1) -> Right(3) -> Bottom(0)
+        slots[1] = toSeatObj(opponents[0], 1, false);
+        slots[3] = toSeatObj(opponents[1], 3, false);
+      } else {
+        // 4-player clockwise: Bottom(0) -> Left(1) -> Top(2) -> Right(3)
+        opponents.slice(0, 3).forEach((opp, idx) => {
+          slots[idx + 1] = toSeatObj(opp, idx + 1, false);
+        });
+      }
+
+      return slots;
+    }
+
+    _syncOnlineRoomState(roomState) {
+      this.onlineRoomState = roomState;
+      this.isOnlineMode = true;
+      if (typeof roomState.serverTime === 'number') {
+        this.onlineClockOffsetMs = roomState.serverTime - Date.now();
+      }
+
+      if (roomState.phase === 'WAITING') {
+        this._setMpWaitingView(true);
+        this._renderOnlineWaitingRoom();
+        return;
+      }
+
+      // Active match or game over: map authoritative ROOM_STATE into local render state
+      this._closeModal(this.dom.modalMultiplayer);
+      if (this.dom.screenGame.hidden) {
+        this.dom.screenLobby.hidden = true;
+        this.dom.screenGame.hidden = false;
+        this.dom.btnSpectateSkip.hidden = true;
+        this.audio.playBgm('game');
+      }
+
+      const seats = this._mapOnlinePlayersToSeats(roomState.players || [], this.mp.playerId);
+      const activeSeatIdx = seats.findIndex((p) => p && p.id === roomState.currentTurnPlayerId);
+
+      this.state = {
+        roomCode: roomState.roomCode,
+        roundNumber: roomState.roundNumber,
+        targetRank: roomState.targetRank || 'A',
+        direction: roomState.direction || 1,
+        phase: roomState.phase,
+        players: seats,
+        currentTurnIdx: activeSeatIdx,
+        tablePile: [],
+        tablePileCount: roomState.tablePileCount || 0,
+        lastPlay: roomState.lastPlay,
+        turnLimitSeconds: roomState.turnLimitSeconds || 15,
+      };
+
+      if (roomState.phase === 'PLAY') {
+        this.dom.showdownReveal.hidden = true;
+        this.dom.pileDisplay.hidden = false;
+        this.dom.challengeBar.hidden = true;
+        const actor = seats[activeSeatIdx];
+        if (actor) {
+          this._setArenaStatus(`輪到 ${actor.avatar} ${actor.name} 出牌（目標：${this.state.targetRank}）`);
+        }
+      } else if (roomState.phase === 'CHALLENGE') {
+        this.dom.showdownReveal.hidden = true;
+        this.dom.pileDisplay.hidden = false;
+        const me = seats[0];
+        const canCatch = Boolean(me && me.alive && roomState.lastPlay && roomState.lastPlay.playerId !== me.id);
+        this.dom.challengeBar.hidden = false;
+        this.dom.btnCatch.disabled = !canCatch;
+      } else if (roomState.phase === 'SHOWDOWN') {
+        this.dom.challengeBar.hidden = true;
+      } else if (roomState.phase === 'GAMEOVER') {
+        this.dom.challengeBar.hidden = true;
+        this.dom.turnTimerPill.hidden = true;
+      }
+
+      this._updateOnlineTimers(roomState);
+      this._renderAll();
+    }
+
+    _renderOnlineWaitingRoom() {
+      const rs = this.onlineRoomState;
+      if (!rs) return;
+      const players = rs.players || [];
+      const isHost = rs.hostId === this.mp.playerId;
+
+      this.dom.mpLiveRoomCode.textContent = rs.roomCode || this.mp.roomCode || '----';
+      this.dom.mpRosterCount.textContent = `${players.length} / 4 人`;
+      this.dom.mpRosterList.innerHTML = '';
+
+      players.forEach((p) => {
+        const isMe = p.id === this.mp.playerId;
+        const li = document.createElement('li');
+        li.className = `mp-roster-item ${isMe ? 'mp-roster-item--self' : ''}`;
+        const badges = [];
+        if (p.isHost) badges.push('<span class="mp-role-pill">👑 房主</span>');
+        if (isMe) badges.push('<span class="mp-role-pill mp-role-pill--self">你</span>');
+        if (!p.connected) badges.push('<span class="mp-role-pill mp-role-pill--offline">斷線中</span>');
+
+        li.innerHTML = `
+          <span class="mp-roster-left">
+            <span class="emoji-icon" style="font-size:1.3rem">${this._escapeHtml(p.avatar)}</span>
+            <span>${this._escapeHtml(p.name)}</span>
+          </span>
+          <span class="mp-roster-badges">${badges.join('')}</span>
+        `;
+        this.dom.mpRosterList.appendChild(li);
+      });
+
+      if (isHost) {
+        this.dom.btnMpStartOnline.hidden = false;
+        this.dom.btnMpStartOnline.disabled = players.length < 2;
+        this.dom.mpWaitingStatus.textContent =
+          players.length < 2
+            ? '你是房主！請分享上方 4 碼房號或邀請連結，滿 2 人即可開始。'
+            : `已達 ${players.length} 人！點擊「開始多人對局」立即發牌。`;
+      } else {
+        this.dom.btnMpStartOnline.hidden = true;
+        this.dom.mpWaitingStatus.textContent = '已加入房間，等待房主開始多人對局…';
+      }
+    }
+
+    _updateOnlineTimers(roomState) {
+      if (this.onlineDeadlineInterval) {
+        clearInterval(this.onlineDeadlineInterval);
+        this.onlineDeadlineInterval = null;
+      }
+
+      const deadline = roomState.deadline;
+      if (!deadline || (roomState.phase !== 'PLAY' && roomState.phase !== 'CHALLENGE')) {
+        this.dom.turnTimerPill.hidden = true;
+        return;
+      }
+
+      const isMyPlayTurn =
+        roomState.phase === 'PLAY' && roomState.currentTurnPlayerId === this.mp.playerId;
+      this.dom.turnTimerPill.hidden = !isMyPlayTurn;
+
+      const totalMs =
+        roomState.phase === 'CHALLENGE'
+          ? CHALLENGE_SECONDS * 1000
+          : (roomState.turnLimitSeconds || TURN_SECONDS_NORMAL) * 1000;
+
+      let lastWholeSec = CHALLENGE_SECONDS;
+      const tick = () => {
+        if (!this.isOnlineMode || !this.onlineRoomState) {
+          clearInterval(this.onlineDeadlineInterval);
+          this.onlineDeadlineInterval = null;
+          return;
+        }
+        const serverNow = Date.now() + this.onlineClockOffsetMs;
+        const remainMs = Math.max(0, deadline - serverNow);
+
+        if (roomState.phase === 'PLAY' && isMyPlayTurn) {
+          const sec = Math.ceil(remainMs / 1000);
+          this.dom.turnTimerText.textContent = `${sec}s`;
+          this.dom.turnTimerFill.style.width = `${Math.max(0, Math.min(100, (remainMs / totalMs) * 100))}%`;
+          this.dom.turnTimerPill.classList.toggle('is-urgent', sec <= 4);
+        } else if (roomState.phase === 'CHALLENGE') {
+          const secFloat = (remainMs / 1000).toFixed(1);
+          const wholeSec = Math.ceil(remainMs / 1000);
+          this.dom.challengeSeconds.textContent = secFloat;
+          this.dom.challengeTimerFill.style.width = `${Math.max(0, Math.min(100, (remainMs / totalMs) * 100))}%`;
+          if (wholeSec < lastWholeSec && wholeSec > 0 && wholeSec <= 3) {
+            this.audio.playSfx('tick');
+          }
+          lastWholeSec = wholeSec;
+        }
+
+        if (remainMs <= 0) {
+          clearInterval(this.onlineDeadlineInterval);
+          this.onlineDeadlineInterval = null;
+        }
+      };
+
+      tick();
+      this.onlineDeadlineInterval = setInterval(tick, 80);
+    }
+
+    _showOnlineSpyglassPeek(payload) {
+      const cards = Array.isArray(payload.cards) ? payload.cards : [];
+      const durationMs = payload.durationMs || SPYGLASS_SECONDS * 1000;
+      const target = this._findOnlinePlayer(payload.targetId);
+      const targetLabel = target ? `${target.avatar} ${target.name}` : payload.targetName || '對手';
+
+      this.dom.spyglassViewDesc.textContent = `你正在窺視 ${targetLabel} 的隨機 ${cards.length} 張手牌（本回合目標：${this.state?.targetRank || ''}）：`;
+      this.dom.spyglassCardsPreview.innerHTML = '';
+      cards.forEach((c) => {
+        this.dom.spyglassCardsPreview.appendChild(
+          this._createCardElement(c, { interactive: false, small: false })
+        );
+      });
+      this._openModal(this.dom.modalSpyglassView);
+
+      const start = performance.now();
+      this.dom.peekCountdownBadge.textContent = `${(durationMs / 1000).toFixed(1)}s`;
+      this.dom.peekProgressFill.style.width = '100%';
+
+      if (this.peekInterval) clearInterval(this.peekInterval);
+      this.peekInterval = setInterval(() => {
+        const remain = Math.max(0, durationMs - (performance.now() - start));
+        this.dom.peekCountdownBadge.textContent = `${(remain / 1000).toFixed(1)}s`;
+        this.dom.peekProgressFill.style.width = `${(remain / durationMs) * 100}%`;
+        if (remain <= 0) {
+          clearInterval(this.peekInterval);
+          this.peekInterval = null;
+          this._closeModal(this.dom.modalSpyglassView);
+        }
+      }, 60);
+    }
+
+    _showOnlineShowdown(payload) {
+      this.audio.playSfx('button_catch');
+      const actor = this._findOnlinePlayer(payload.actorId);
+      const challenger = this._findOnlinePlayer(payload.challengerId);
+      const victim = this._findOnlinePlayer(payload.victimId);
+      const actorLabel = actor ? `${actor.avatar} ${actor.name}` : '出牌者';
+      const challengerLabel = challenger ? `${challenger.avatar} ${challenger.name}` : '質疑者';
+
+      this.onlineSpeechByPlayer[payload.challengerId] = { text: '🚨 抓！你在吹牛！', type: 'alert' };
+      this.onlineSpeechByPlayer[payload.victimId] = {
+        text: payload.victimEliminated ? '💀 已淘汰' : `💔 -${payload.damage} HP`,
+        type: 'alert',
+      };
+
+      this._setArenaStatus(`🚨 ${challengerLabel} 按下【抓！】質疑 ${actorLabel}！`);
+      this._setArenaLog('開牌結算完成，即將進入下一回合…');
+
+      this.dom.pileDisplay.hidden = true;
+      this.dom.showdownReveal.hidden = false;
+      this.dom.showdownCards.innerHTML = '';
+
+      (payload.cards || []).forEach((card, i) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'reveal-card-wrap';
+        wrap.style.animationDelay = `${i * 0.12}s`;
+        wrap.appendChild(this._createCardElement(card, { interactive: false, small: true }));
+
+        const tag = document.createElement('span');
+        tag.className = `reveal-tag ${card.isTruth ? 'reveal-tag--truth' : 'reveal-tag--lie'}`;
+        tag.textContent = card.isTruth ? '✅ 真牌' : card.kind === 'bomb' ? '💣 炸彈×2' : '❌ 假牌';
+        wrap.appendChild(tag);
+        this.dom.showdownCards.appendChild(wrap);
+      });
+
+      this.dom.showdownVerdict.className = `showdown-verdict ${
+        payload.lied ? 'showdown-verdict--caught' : 'showdown-verdict--safe'
+      }`;
+      if (payload.lied) {
+        this.dom.showdownVerdict.textContent = payload.hasBomb
+          ? `💥 抓包成功且引爆雙倍炸彈！${actorLabel} 扣除 ${payload.damage} HP！`
+          : `🎯 抓包成功！${actorLabel} 吹牛露餡，扣除 1 HP！`;
+      } else {
+        this.dom.showdownVerdict.textContent = `🛡️ 冤枉好人！牌面全數為真，質疑者 ${challengerLabel} 扣除 1 HP！`;
+      }
+
+      setTimeout(() => {
+        this.audio.playSfx('damage');
+        if (this.state && this.state.players) {
+          const victimSeat = this.state.players.findIndex((p) => p && p.id === payload.victimId);
+          if (victimSeat !== -1) this._animateSeatDamage(victimSeat, payload.damage);
+        }
+        if (payload.victimEliminated && victim) {
+          this.showToast(`💀 ${victim.avatar} ${victim.name} 血量歸零，遭到淘汰！`, 'danger');
+        }
+      }, 350);
+    }
+
+    _showOnlineGameOver(payload) {
+      const rankings = payload.rankings || [];
+      if (rankings.length === 0) return;
+
+      const champion = rankings[0];
+      const humanWon = champion.id === this.mp.playerId;
+      const myEntry = rankings.find((p) => p.id === this.mp.playerId);
+      const myRank = myEntry ? myEntry.rank : rankings.length;
+
+      this.audio.playSfx(humanWon ? 'win' : 'damage');
+
+      this.dom.gameoverHeader.classList.toggle('gameover-header--eliminated', !humanWon);
+      this.dom.gameoverCrown.textContent = humanWon ? '🏆' : '💀';
+      this.dom.gameoverBadge.textContent = humanWon ? 'VICTORY' : 'ELIMINATED';
+      this.dom.gameoverBanner.textContent = humanWon
+        ? '勝利！你是多人對戰的最終贏家'
+        : `已淘汰・最終排名第 ${myRank} 名`;
+      this.dom.gameoverChampion.textContent = `本局冠軍：${champion.avatar} ${champion.name}`;
+
+      const rankLabels = ['🥇 1st', '🥈 2nd', '🥉 3rd', '4th'];
+      this.dom.gameoverStatsBody.innerHTML = '';
+      rankings.forEach((p, idx) => {
+        const isMe = p.id === this.mp.playerId;
+        const tr = document.createElement('tr');
+        if (isMe) tr.className = 'stats-row--human';
+        tr.innerHTML = `
+          <td><strong>${rankLabels[idx] || `${idx + 1}th`}</strong></td>
+          <td><span class="emoji-icon">${this._escapeHtml(p.avatar)}</span> ${this._escapeHtml(p.name)}</td>
+          <td>${p.stats.catches} 次</td>
+          <td>${p.stats.bluffsPassed} 次</td>
+          <td>${p.stats.damageDealt} / ${p.stats.damageTaken}</td>
+        `;
+        this.dom.gameoverStatsBody.appendChild(tr);
+      });
+
+      const topCatcher = rankings.slice().sort((a, b) => b.stats.catches - a.stats.catches)[0];
+      const topBluffer = rankings.slice().sort((a, b) => b.stats.bluffsPassed - a.stats.bluffsPassed)[0];
+      const awards = [];
+      if (topCatcher && topCatcher.stats.catches > 0) {
+        awards.push(`🎯 抓包王：${topCatcher.avatar} ${topCatcher.name}（${topCatcher.stats.catches} 次）`);
+      }
+      if (topBluffer && topBluffer.stats.bluffsPassed > 0) {
+        awards.push(`🎭 演技派：${topBluffer.avatar} ${topBluffer.name}（${topBluffer.stats.bluffsPassed} 次）`);
+      }
+      if (awards.length === 0) {
+        awards.push(`🃏 共進行 ${payload.roundCount || 1} 回合多人心理博弈`);
+      }
+      this.dom.gameoverAwards.innerHTML = awards
+        .map((txt) => `<span class="award-chip">${this._escapeHtml(txt)}</span>`)
+        .join('');
+
+      const myStats = myEntry?.stats || { catches: 0, bluffsPassed: 0, damageDealt: 0 };
+      this.lastResultText = `🃏《吹牛牌：心理博弈》多人房 ${this.mp.roomCode || ''} 戰績\n結果：${humanWon ? '🏆 勝利 (1st)' : `第 ${myRank} 名`}\n抓包 ${myStats.catches} 次・偷雞 ${myStats.bluffsPassed} 次・輸出 ${myStats.damageDealt} 傷害！`;
+
+      this._openModal(this.dom.modalGameover);
     }
 
     /* ==================== Screen & Game Lifecycle ==================== */
     returnToLobby() {
       this.gameSessionId++;
       this._clearAllTimers();
+      if (this.isOnlineMode || this.mp.connected) {
+        this.mp.disconnect({ clearSession: true, silent: true });
+        this.isOnlineMode = false;
+        this.onlineRoomState = null;
+        this.onlineHand = [];
+        this.onlineSpeechByPlayer = {};
+        this._setMpWaitingView(false);
+      }
       this._closeModal(this.dom.modalSpyglassPick);
       this._closeModal(this.dom.modalSpyglassView);
       this._closeModal(this.dom.modalGameover);
@@ -613,6 +1284,10 @@
     }
 
     startNewGame(roomCode = null) {
+      this.isOnlineMode = false;
+      this.onlineRoomState = null;
+      this.onlineHand = [];
+      this.onlineSpeechByPlayer = {};
       this.gameSessionId++;
       this._clearAllTimers();
       this.fastForward = false;
@@ -863,20 +1538,29 @@
     _onHumanUseSkill() {
       if (!this.state || this.state.phase !== 'PLAY') return;
       const human = this.state.players[0];
-      if (this.state.currentTurnIdx !== 0 || this.selectedCardIds.size !== 1) return;
+      if (!human || this.state.currentTurnIdx !== 0 || this.selectedCardIds.size !== 1) return;
 
       const [cardId] = Array.from(this.selectedCardIds);
       const card = human.hand.find((c) => c.id === cardId);
       if (!card) return;
 
       if (card.kind === 'spyglass') {
-        const targets = this.state.players.filter((p) => !p.isHuman && p.alive && p.hand.length > 0);
+        const targets = this.state.players.filter((p) => {
+          if (!p || p.isHuman || !p.alive) return false;
+          const cardCount = typeof p.cardCount === 'number' ? p.cardCount : p.hand.length;
+          return cardCount > 0;
+        });
         if (targets.length === 0) {
           this.showToast('目前沒有可偷看手牌的對手', 'gold');
           return;
         }
         this._openSpyglassPicker(card.id, targets);
       } else if (card.kind === 'boomerang') {
+        if (this.isOnlineMode) {
+          this.selectedCardIds.clear();
+          this.mp.useSkill(card.id);
+          return;
+        }
         this._activateBoomerang(human, card.id);
       }
     }
@@ -884,18 +1568,24 @@
     _openSpyglassPicker(cardId, targets) {
       this.dom.spyglassTargetList.innerHTML = '';
       targets.forEach((t) => {
+        const count = typeof t.cardCount === 'number' ? t.cardCount : t.hand.length;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'target-pick-btn';
         btn.innerHTML = `
           <span class="target-pick-left">
-            <span class="emoji-icon" style="font-size:1.35rem">${t.avatar}</span>
-            <span>${t.name}</span>
+            <span class="emoji-icon" style="font-size:1.35rem">${this._escapeHtml(t.avatar)}</span>
+            <span>${this._escapeHtml(t.name)}</span>
           </span>
-          <span class="target-pick-meta">手牌 ${t.hand.length} 張 · ${'❤️'.repeat(t.hp)}</span>
+          <span class="target-pick-meta">手牌 ${count} 張 · ${'❤️'.repeat(t.hp)}</span>
         `;
         btn.addEventListener('click', () => {
           this._closeModal(this.dom.modalSpyglassPick);
+          if (this.isOnlineMode) {
+            this.selectedCardIds.clear();
+            this.mp.useSkill(cardId, t.id);
+            return;
+          }
           this._activateSpyglassHuman(cardId, t);
         });
         this.dom.spyglassTargetList.appendChild(btn);
@@ -997,9 +1687,16 @@
     _onHumanPlayCards() {
       if (!this.state || this.state.phase !== 'PLAY') return;
       const human = this.state.players[0];
-      if (this.state.currentTurnIdx !== 0) return;
+      if (!human || this.state.currentTurnIdx !== 0) return;
       const ids = Array.from(this.selectedCardIds);
       if (ids.length < 1 || ids.length > 3) return;
+
+      if (this.isOnlineMode) {
+        this.selectedCardIds.clear();
+        this.dom.btnPlayCards.disabled = true;
+        this.mp.playCards(ids);
+        return;
+      }
 
       if (this.turnTimerInterval) {
         clearInterval(this.turnTimerInterval);
@@ -1152,7 +1849,12 @@
     _onHumanChallenge() {
       if (!this.state || this.state.phase !== 'CHALLENGE') return;
       const human = this.state.players[0];
-      if (!human.alive || this.state.lastPlay.playerId === human.id) return;
+      if (!human || !human.alive || !this.state.lastPlay || this.state.lastPlay.playerId === human.id) return;
+      if (this.isOnlineMode) {
+        this.dom.btnCatch.disabled = true;
+        this.mp.challenge();
+        return;
+      }
       this._triggerChallenge(human);
     }
 
@@ -1433,20 +2135,29 @@
 
     _renderSeats() {
       const s = this.state;
-      // Render AI seats 1, 2, 3
+      // Render opponent seats 1, 2, 3 (hide unused slots cleanly in 2-3 player online rooms)
       for (let i = 1; i <= 3; i++) {
         const p = s.players[i];
+        const seatEl = this.dom.seats[i];
+        if (!p) {
+          seatEl.innerHTML = '';
+          seatEl.classList.add('seat-slot--empty');
+          continue;
+        }
+        seatEl.classList.remove('seat-slot--empty');
+
         const isActive = s.phase === 'PLAY' && s.currentTurnIdx === i;
+        const cardCount = typeof p.cardCount === 'number' ? p.cardCount : p.hand.length;
         const heartsHtml = this._renderHearts(p.hp);
-        const miniBacks = Array.from({ length: p.hand.length }, () => '<span class="mini-back"></span>').join('');
+        const miniBacks = Array.from({ length: Math.min(cardCount, 8) }, () => '<span class="mini-back"></span>').join('');
         const speechHtml = p.speech
           ? `<div class="seat-speech ${p.speechType ? `seat-speech--${p.speechType}` : ''}">${this._escapeHtml(p.speech)}</div>`
           : '';
 
-        this.dom.seats[i].innerHTML = `
+        seatEl.innerHTML = `
           <div class="seat-card ${isActive ? 'seat-card--active' : ''} ${!p.alive ? 'seat-card--eliminated' : ''}">
             <div class="seat-top-row">
-              <div class="seat-avatar"><span class="emoji-icon">${p.avatar}</span></div>
+              <div class="seat-avatar"><span class="emoji-icon">${this._escapeHtml(p.avatar)}</span></div>
               <div class="seat-identity">
                 <div class="seat-name">${this._escapeHtml(p.name)}</div>
                 <div class="seat-trait">${this._escapeHtml(p.trait)}</div>
@@ -1456,7 +2167,7 @@
               <div class="hp-hearts" aria-label="生命值 ${p.hp}">${heartsHtml}</div>
               <div class="hand-count-pill">
                 <span class="mini-backs">${miniBacks}</span>
-                <span>🃏 ${p.hand.length}</span>
+                <span>🃏 ${cardCount}</span>
               </div>
             </div>
             ${speechHtml}
@@ -1466,6 +2177,7 @@
 
       // Render Human seat summary (Index 0)
       const me = s.players[0];
+      if (!me) return;
       const myTurn = s.phase === 'PLAY' && s.currentTurnIdx === 0;
       const statusTag = !me.alive
         ? '<span class="self-turn-tag self-turn-tag--dead">💀 已淘汰</span>'
@@ -1475,7 +2187,7 @@
 
       this.dom.seats[0].innerHTML = `
         <div class="self-badge">
-          <div class="seat-avatar"><span class="emoji-icon">${me.avatar}</span></div>
+          <div class="seat-avatar"><span class="emoji-icon">${this._escapeHtml(me.avatar)}</span></div>
           <div>
             <div class="seat-name">${this._escapeHtml(me.name)}</div>
             <div class="hp-hearts" aria-label="你的生命值 ${me.hp}">${this._renderHearts(me.hp)}</div>
@@ -1497,7 +2209,10 @@
     }
 
     _renderPile() {
-      const count = this.state.tablePile.length;
+      const count =
+        typeof this.state.tablePileCount === 'number'
+          ? this.state.tablePileCount
+          : this.state.tablePile.length;
       this.dom.pileMeta.textContent = `桌面蓋牌堆：${count} 張`;
       this.dom.pileCards.innerHTML = '';
 

@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=7">
+  <link rel="stylesheet" href="/styles.css?v=8">
 </head>
 <body>
   <!-- Subtle tabletop noise & ambient shimmer backdrop -->
@@ -418,46 +418,75 @@
         <h2 id="mp-title"><span class="emoji-icon">🌐</span> 多人遊戲房間</h2>
         <button class="modal-close" type="button" data-close-modal="modal-multiplayer" aria-label="關閉">✕</button>
       </div>
-      <div class="modal-tabs" role="tablist">
+      <div class="modal-tabs" id="mp-tabs-bar" role="tablist">
         <button class="tab-btn tab-btn--active" type="button" role="tab" aria-selected="true" data-mp-tab="mp-create">🏠 建立房間</button>
         <button class="tab-btn" type="button" role="tab" aria-selected="false" data-mp-tab="mp-join">🔑 加入房間</button>
       </div>
       <div class="modal-body">
-        <div id="tab-mp-create" class="mp-panel">
-          <p class="modal-desc">建立專屬 4 碼房號邀請好友連線，已預留 WebSocket / Cloudflare Durable Objects 即時同步接口。</p>
-          <div class="room-code-box">
-            <span class="room-code-label">房間代碼</span>
-            <div class="room-code-value" id="mp-room-code">----</div>
-            <div class="room-code-actions">
-              <button id="btn-mp-generate" class="btn btn--secondary btn--sm" type="button">🎲 產生房號</button>
-              <button id="btn-mp-copy-code" class="btn btn--ghost btn--sm" type="button" disabled>📋 複製房號</button>
+        <!-- Setup View (Create / Join) -->
+        <div id="mp-setup-view">
+          <div class="mp-endpoint-field">
+            <label for="input-ws-url" class="setting-label">
+              <span>🔌 Cloudflare Worker 位址</span>
+              <span class="setting-hint">自動記憶</span>
+            </label>
+            <input id="input-ws-url" class="text-input" type="url" placeholder="wss://liarsdeck-worker.你的子網域.workers.dev">
+          </div>
+
+          <div id="tab-mp-create" class="mp-panel">
+            <p class="modal-desc">建立專屬 <strong>4 碼數字房號</strong> 邀請 2～4 位好友透過 Durable Objects 即時連線對戰。</p>
+            <div class="room-code-box">
+              <span class="room-code-label">4 碼數字房號</span>
+              <div class="room-code-value" id="mp-room-code">----</div>
+              <div class="room-code-actions">
+                <button id="btn-mp-generate" class="btn btn--secondary btn--sm" type="button">🎲 換一組房號</button>
+                <button id="btn-mp-copy-code" class="btn btn--ghost btn--sm" type="button" disabled>📋 複製房號</button>
+              </div>
+            </div>
+
+            <div class="mp-status-box" id="mp-create-status">輸入 Worker 位址後點擊「建立並等待玩家」，或直接以 AI 補位體驗。</div>
+
+            <div class="mp-footer-actions">
+              <button id="btn-mp-host-connect" class="btn btn--primary" type="button">🚀 建立並等待玩家</button>
+              <button id="btn-mp-start-ai-fill" class="btn btn--ghost" type="button">🤖 以 AI 補位開局</button>
             </div>
           </div>
 
-          <div class="mp-endpoint-field">
-            <label for="input-ws-url" class="setting-label">
-              <span>🔌 WebSocket 伺服器位址（選填）</span>
-            </label>
-            <input id="input-ws-url" class="text-input" type="url" placeholder="wss://your-worker.workers.dev/room/">
-          </div>
-
-          <div class="mp-status-box" id="mp-create-status">尚未建立連線。點擊「建立並連線」或直接與 AI 練習。</div>
-
-          <div class="mp-footer-actions">
-            <button id="btn-mp-host-connect" class="btn btn--primary" type="button">🚀 建立並等待玩家</button>
-            <button id="btn-mp-start-ai-fill" class="btn btn--ghost" type="button">🤖 以 AI 補位開局</button>
+          <div id="tab-mp-join" class="mp-panel" hidden>
+            <p class="modal-desc">輸入房主提供的 <strong>4 碼數字房號</strong> 加入房間：</p>
+            <div class="join-code-wrap">
+              <label for="input-join-code" class="sr-only">4 碼數字房號</label>
+              <input id="input-join-code" class="join-code-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="例如 0482" autocomplete="off">
+            </div>
+            <div class="mp-status-box" id="mp-join-status">輸入 4 碼數字房號與 Worker 位址後即可連線加入。</div>
+            <div class="mp-footer-actions">
+              <button id="btn-mp-join-connect" class="btn btn--primary btn--full" type="button">🔑 加入房間</button>
+            </div>
           </div>
         </div>
 
-        <div id="tab-mp-join" class="mp-panel" hidden>
-          <p class="modal-desc">輸入房主提供的 4 碼英數字房號加入對戰：</p>
-          <div class="join-code-wrap">
-            <label for="input-join-code" class="sr-only">4 碼房號</label>
-            <input id="input-join-code" class="join-code-input" type="text" maxlength="4" placeholder="例如 A7K9" autocomplete="off">
+        <!-- Connected Live Waiting Room View -->
+        <div id="mp-waiting-room" class="mp-waiting-room" hidden>
+          <div class="room-code-box room-code-box--compact">
+            <span class="room-code-label">已連線房間（2～4 人開局）</span>
+            <div class="room-code-value" id="mp-live-room-code">----</div>
+            <div class="room-code-actions">
+              <button id="btn-mp-live-copy" class="btn btn--secondary btn--sm" type="button">📋 複製房號</button>
+              <button id="btn-mp-live-invite" class="btn btn--ghost btn--sm" type="button">🔗 分享邀請連結</button>
+            </div>
           </div>
-          <div class="mp-status-box" id="mp-join-status">輸入 4 碼房號後即可連線加入。</div>
+
+          <div class="mp-roster-header">
+            <span><span class="emoji-icon">🪑</span> 房內玩家</span>
+            <strong id="mp-roster-count">0 / 4 人</strong>
+          </div>
+          <ul id="mp-roster-list" class="mp-roster-list"></ul>
+
+          <div class="mp-status-box" id="mp-waiting-status">等待其他玩家加入…</div>
+
           <div class="mp-footer-actions">
-            <button id="btn-mp-join-connect" class="btn btn--primary btn--full" type="button">🔑 加入房間</button>
+            <button id="btn-mp-start-online" class="btn btn--primary" type="button" disabled>🎮 開始多人對局</button>
+            <button id="btn-mp-leave-room" class="btn btn--ghost" type="button">🚪 離開房間</button>
           </div>
         </div>
       </div>
@@ -518,8 +547,8 @@
   <audio id="bgm-player" loop playsinline preload="none"></audio>
 
   <script src="/js/audio.js?v=6"></script>
-  <script src="/js/multiplayer.js"></script>
+  <script src="/js/multiplayer.js?v=8"></script>
   <script src="/js/ai.js"></script>
-  <script src="/js/game.js?v=6"></script>
+  <script src="/js/game.js?v=8"></script>
 </body>
 </html>
