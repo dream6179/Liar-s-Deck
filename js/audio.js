@@ -1,15 +1,15 @@
 /**
- * 🎵 AudioManager — Direct MP3 playback for Lobby & Game BGM with synchronous
- * gesture unlock, strict non-overlapping track switching, live volume sync,
- * and Web Audio API SFX synthesis (plus optional custom SFX MP3s).
+ * 🎵 AudioManager — Reliable MP3 playback for Lobby & Game BGM with synchronous
+ * gesture unlock, safe readyState-guarded seeks, automatic transient-error retry,
+ * strict non-overlapping track switching, live volume sync, and Web Audio SFX.
  */
 (function () {
   const STORAGE_KEY = 'liars_deck_audio_v1';
 
   const AUDIO_PATHS = {
     bgm: {
-      lobby: '/audio/bgm_lobby.mp3?v=2',
-      game: '/audio/bgm_game.mp3?v=2',
+      lobby: '/audio/bgm_lobby.mp3?v=3',
+      game: '/audio/bgm_game.mp3?v=3',
     },
     sfx: {
       card_deal: '/audio/sfx/card_deal.mp3',
@@ -30,26 +30,37 @@
       this.ctx = null;
       this.currentBgmKey = null;
 
-      // Pre-create dedicated Audio elements so play() can run synchronously inside user gestures
+      // Pre-create dedicated Audio elements with metadata preload so play() runs synchronously inside gestures
       this.bgmElements = {};
-      this.bgmFailed = { lobby: false, game: false };
+      this.bgmRetryCount = { lobby: 0, game: 0 };
       Object.entries(AUDIO_PATHS.bgm).forEach(([key, src]) => {
-        const el = new Audio(src);
-        el.loop = true;
-        el.preload = 'auto';
-        el.volume = this._effectiveBgmVolume();
-        el.addEventListener('error', () => {
-          this.bgmFailed[key] = true;
-        });
-        this.bgmElements[key] = el;
+        this.bgmElements[key] = this._createBgmElement(key, src);
       });
 
-      this.sfxFileAvailable = {};
-
-      // Procedural fallback BGM (used only if an MP3 fails to load/decode)
+      // Procedural fallback BGM (used only if an MP3 repeatedly fails to load/decode)
       this._synthTimer = null;
       this._synthGain = null;
       this._synthStep = 0;
+    }
+
+    _createBgmElement(key, src) {
+      const el = new Audio();
+      el.loop = true;
+      el.preload = 'metadata';
+      el.volume = this._effectiveBgmVolume();
+      el.src = src;
+
+      el.addEventListener('playing', () => {
+        this.bgmRetryCount[key] = 0;
+        this._stopSynthBgm();
+      });
+
+      el.addEventListener('error', () => {
+        const code = el.error ? el.error.code : 'unknown';
+        console.warn(`[AudioManager] BGM "${key}" load error (code=${code})`);
+      });
+
+      return el;
     }
 
     _loadPrefs() {
@@ -133,6 +144,16 @@
       }
     }
 
+    _safeResetTime(el) {
+      // Only seek when media metadata is available and playback has moved past 0
+      // (avoids aborting in-flight range fetches on Safari/iOS WebKit)
+      if (el.readyState >= 1 && el.currentTime > 0) {
+        try {
+          el.currentTime = 0;
+        } catch (_) {}
+      }
+    }
+
     /**
      * Immediately pause and rewind every BGM track except keepKey (if any).
      */
@@ -140,14 +161,10 @@
       Object.entries(this.bgmElements).forEach(([k, el]) => {
         if (k !== keepKey) {
           el.pause();
-          try {
-            el.currentTime = 0;
-          } catch (_) {}
+          this._safeResetTime(el);
         }
       });
-      if (!keepKey || !this.bgmFailed[keepKey]) {
-        this._stopSynthBgm();
-      }
+      this._stopSynthBgm();
     }
 
     stopAllBgm() {
@@ -160,7 +177,7 @@
      * Always pauses & resets the other track to prevent overlap.
      */
     playBgm(key, { restart = false } = {}) {
-      const el = this.bgmElements[key];
+      let el = this.bgmElements[key];
       if (!el) return;
 
       this.unlocked = true;
@@ -172,36 +189,45 @@
       // Always stop and reset the other BGM track first to prevent any overlap
       this._stopOtherBgm(key);
 
-      if (this.bgmFailed[key]) {
-        if (isSwitching || !this._synthTimer) {
-          this._startSynthBgm(key);
-        }
-        return;
+      // Recover automatically if a prior transient network/media error left el.error set
+      if (el.error || el.networkState === 3 /* NETWORK_NO_SOURCE */) {
+        el.src = AUDIO_PATHS.bgm[key];
+        el.load();
       }
 
       el.loop = true;
       el.volume = this._effectiveBgmVolume();
 
       if (isSwitching || restart) {
-        try {
-          el.currentTime = 0;
-        } catch (_) {}
+        this._safeResetTime(el);
       }
 
       if (el.paused || isSwitching || restart) {
         const playPromise = el.play();
         if (playPromise && typeof playPromise.catch === 'function') {
           playPromise.catch((err) => {
-            // Only fall back to synth if the file itself failed to load/decode
             if (err && err.name === 'NotAllowedError') {
               this.unlocked = false;
               return;
             }
             if (err && err.name === 'AbortError') return;
-            if (this.currentBgmKey === key) {
-              this.bgmFailed[key] = true;
-              this._startSynthBgm(key);
+            if (this.currentBgmKey !== key) return;
+
+            // Retry once cleanly by reloading the MP3 before ever falling back to synth
+            if (this.bgmRetryCount[key] < 1) {
+              this.bgmRetryCount[key] += 1;
+              const freshUrl = `${AUDIO_PATHS.bgm[key]}&r=${Date.now()}`;
+              el.src = freshUrl;
+              el.load();
+              el.play().catch(() => {
+                if (this.currentBgmKey === key) {
+                  this._startSynthBgm(key);
+                }
+              });
+              return;
             }
+
+            this._startSynthBgm(key);
           });
         }
       }
