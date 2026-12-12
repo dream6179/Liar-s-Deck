@@ -1,7 +1,7 @@
-const CACHE_NAME = 'liars-deck-v6';
+const CACHE_NAME = 'liars-deck-v7';
 const ASSETS = [
   '/',
-  '/styles.css',
+  '/styles.css?v=7',
   '/manifest.json',
   '/js/audio.js?v=6',
   '/js/ai.js',
