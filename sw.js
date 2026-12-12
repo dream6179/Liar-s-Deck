@@ -1,12 +1,12 @@
-const CACHE_NAME = 'liars-deck-v5';
+const CACHE_NAME = 'liars-deck-v6';
 const ASSETS = [
   '/',
   '/styles.css',
   '/manifest.json',
-  '/js/audio.js',
+  '/js/audio.js?v=6',
   '/js/ai.js',
   '/js/multiplayer.js',
-  '/js/game.js',
+  '/js/game.js?v=6',
   '/icons/icon.svg',
   '/icons/icon-192.png',
   '/icons/icon-512.png'
@@ -32,7 +32,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Let browser handle audio Range requests directly for reliable MP3 streaming/looping
+  // Let browser handle audio & Range requests directly for reliable MP3 streaming/looping
   if (event.request.headers.has('range') || url.pathname.startsWith('/audio/')) {
     return;
   }
@@ -63,19 +63,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets: Cache-first with background refresh, skipping redirected responses
+  // Static assets (JS/CSS/manifest/icons): Network-First so updates deploy immediately, falling back to cache offline
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const fetchPromise = fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200 && !response.redirected) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || fetchPromise;
-    })
+    fetch(event.request)
+      .then((response) => {
+        if (response && response.status === 200 && !response.redirected) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return response;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

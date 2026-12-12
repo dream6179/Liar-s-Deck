@@ -84,6 +84,11 @@
       this._bindUiEvents();
       this._initPwa();
       this._syncAudioUi();
+      if (this.dom.bgmStatusNote && typeof this.audio.onStatus === 'function') {
+        this.audio.onStatus((text) => {
+          this.dom.bgmStatusNote.textContent = text;
+        });
+      }
     }
 
     _cacheDom() {
@@ -163,6 +168,7 @@
         sliderSfx: document.getElementById('slider-sfx'),
         valSfx: document.getElementById('val-sfx'),
         toggleMute: document.getElementById('toggle-mute'),
+        bgmStatusNote: document.getElementById('bgm-status-note'),
         btnInstallPwa: document.getElementById('btn-install-pwa'),
         installPwaText: document.getElementById('install-pwa-text'),
         installPwaStatus: document.getElementById('install-pwa-status'),

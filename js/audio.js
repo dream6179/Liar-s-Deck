@@ -1,22 +1,19 @@
 /**
- * 🎵 AudioManager — Reliable MP3 playback for Lobby & Game BGM with synchronous
- * gesture unlock, safe readyState-guarded seeks, automatic transient-error retry,
- * strict non-overlapping track switching, live volume sync, and Web Audio SFX.
+ * 🎵 AudioManager — Single DOM <audio id="bgm-player"> engine for zero-overlap
+ * Lobby & Game BGM playback with preserved mobile/iOS gesture unlock,
+ * automatic gesture recovery, live status reporting, and Web Audio SFX.
  */
 (function () {
   const STORAGE_KEY = 'liars_deck_audio_v1';
 
-  const AUDIO_PATHS = {
-    bgm: {
-      lobby: '/audio/bgm_lobby.mp3?v=3',
-      game: '/audio/bgm_game.mp3?v=3',
-    },
-    sfx: {
-      card_deal: '/audio/sfx/card_deal.mp3',
-      card_place: '/audio/sfx/card_place.mp3',
-      button_catch: '/audio/sfx/button_catch.mp3',
-      damage: '/audio/sfx/damage.mp3',
-    },
+  const BGM_URLS = {
+    lobby: './audio/bgm_lobby.mp3?v=4',
+    game: './audio/bgm_game.mp3?v=4',
+  };
+
+  const BGM_LABELS = {
+    lobby: '大廳音樂（bgm_lobby.mp3）',
+    game: '遊戲音樂（bgm_game.mp3）',
   };
 
   class AudioManager {
@@ -26,41 +23,58 @@
       this.sfxVolume = saved.sfxVolume;
       this.muted = saved.muted;
 
-      this.unlocked = false;
       this.ctx = null;
       this.currentBgmKey = null;
+      this.loadedKey = null;
+      this.statusListeners = [];
+      this.lastStatusText = '🎵 音樂狀態：待機中（點擊畫面按鈕後啟動）';
 
-      // Pre-create dedicated Audio elements with metadata preload so play() runs synchronously inside gestures
-      this.bgmElements = {};
-      this.bgmRetryCount = { lobby: 0, game: 0 };
-      Object.entries(AUDIO_PATHS.bgm).forEach(([key, src]) => {
-        this.bgmElements[key] = this._createBgmElement(key, src);
+      // Reuse the single DOM <audio id="bgm-player"> element (or create one if missing)
+      const domEl = typeof document !== 'undefined' ? document.getElementById('bgm-player') : null;
+      this.bgmEl = domEl || new Audio();
+      this.bgmEl.loop = true;
+      this.bgmEl.preload = 'none';
+      this.bgmEl.volume = this._effectiveBgmVolume();
+      this.bgmEl.muted = this.muted;
+
+      this.bgmEl.addEventListener('playing', () => {
+        const label = BGM_LABELS[this.currentBgmKey] || '';
+        this._emitStatus(`🎵 音樂狀態：播放中 — ${label}`);
       });
 
-      // Procedural fallback BGM (used only if an MP3 repeatedly fails to load/decode)
-      this._synthTimer = null;
-      this._synthGain = null;
-      this._synthStep = 0;
+      this.bgmEl.addEventListener('pause', () => {
+        if (this.currentBgmKey) {
+          const label = BGM_LABELS[this.currentBgmKey] || '';
+          this._emitStatus(`⏸️ 音樂狀態：已暫停 — ${label}`);
+        }
+      });
+
+      this.bgmEl.addEventListener('error', () => {
+        const code = this.bgmEl.error ? this.bgmEl.error.code : 'unknown';
+        const label = BGM_LABELS[this.currentBgmKey] || this.currentBgmKey || 'BGM';
+        console.warn(`[AudioManager] ${label} error code=${code}`);
+        this._emitStatus(`⚠️ 音樂載入異常（code=${code}）— 下次點擊將自動重試`);
+      });
+
+      // Automatic recovery: if a track was requested (currentBgmKey !== null)
+      // but got blocked/aborted/suspended by the browser, resume on the next user tap/click.
+      if (typeof document !== 'undefined') {
+        document.addEventListener('click', () => {
+          if (this.currentBgmKey && this.bgmEl.paused && !this.muted && this.bgmVolume > 0) {
+            this._attemptPlay(this.currentBgmKey);
+          }
+        });
+      }
     }
 
-    _createBgmElement(key, src) {
-      const el = new Audio();
-      el.loop = true;
-      el.preload = 'metadata';
-      el.volume = this._effectiveBgmVolume();
-      el.src = src;
+    onStatus(fn) {
+      this.statusListeners.push(fn);
+      fn(this.lastStatusText);
+    }
 
-      el.addEventListener('playing', () => {
-        this.bgmRetryCount[key] = 0;
-        this._stopSynthBgm();
-      });
-
-      el.addEventListener('error', () => {
-        const code = el.error ? el.error.code : 'unknown';
-        console.warn(`[AudioManager] BGM "${key}" load error (code=${code})`);
-      });
-
-      return el;
+    _emitStatus(text) {
+      this.lastStatusText = text;
+      this.statusListeners.forEach((fn) => fn(text));
     }
 
     _loadPrefs() {
@@ -108,6 +122,9 @@
       this.bgmVolume = Math.max(0, Math.min(1, Number(val)));
       this._savePrefs();
       this._applyVolumes();
+      if (this.currentBgmKey && this.bgmEl.paused && !this.muted && this.bgmVolume > 0) {
+        this._attemptPlay(this.currentBgmKey);
+      }
     }
 
     setSfxVolume(val) {
@@ -119,6 +136,16 @@
       this.muted = Boolean(muted);
       this._savePrefs();
       this._applyVolumes();
+      if (this.muted) {
+        this._emitStatus('🔇 音樂狀態：已靜音');
+      } else if (this.currentBgmKey) {
+        if (this.bgmEl.paused && this.bgmVolume > 0) {
+          this._attemptPlay(this.currentBgmKey);
+        } else {
+          const label = BGM_LABELS[this.currentBgmKey] || '';
+          this._emitStatus(`🎵 音樂狀態：播放中 — ${label}`);
+        }
+      }
     }
 
     toggleMute() {
@@ -135,169 +162,77 @@
     }
 
     _applyVolumes() {
-      const target = this._effectiveBgmVolume();
-      Object.values(this.bgmElements).forEach((el) => {
-        el.volume = target;
-      });
-      if (this._synthGain && this.ctx) {
-        this._synthGain.gain.setTargetAtTime(Math.max(0.0001, target * 0.14), this.ctx.currentTime, 0.05);
-      }
-    }
-
-    _safeResetTime(el) {
-      // Only seek when media metadata is available and playback has moved past 0
-      // (avoids aborting in-flight range fetches on Safari/iOS WebKit)
-      if (el.readyState >= 1 && el.currentTime > 0) {
-        try {
-          el.currentTime = 0;
-        } catch (_) {}
-      }
-    }
-
-    /**
-     * Immediately pause and rewind every BGM track except keepKey (if any).
-     */
-    _stopOtherBgm(keepKey = null) {
-      Object.entries(this.bgmElements).forEach(([k, el]) => {
-        if (k !== keepKey) {
-          el.pause();
-          this._safeResetTime(el);
-        }
-      });
-      this._stopSynthBgm();
+      this.bgmEl.muted = this.muted;
+      this.bgmEl.volume = this._effectiveBgmVolume();
     }
 
     stopAllBgm() {
-      this._stopOtherBgm(null);
+      this.bgmEl.pause();
+      if (this.bgmEl.readyState >= 1 && this.bgmEl.currentTime > 0) {
+        try {
+          this.bgmEl.currentTime = 0;
+        } catch (_) {}
+      }
       this.currentBgmKey = null;
+      this._emitStatus('⏹️ 音樂狀態：已停止');
     }
 
     /**
-     * Unlock audio and play the requested BGM ('lobby' or 'game') synchronously.
-     * Always pauses & resets the other track to prevent overlap.
+     * Switch to and play 'lobby' or 'game' BGM synchronously inside the user gesture.
+     * Single <audio> element guarantees zero overlap and resets previous track cleanly.
      */
     playBgm(key, { restart = false } = {}) {
-      let el = this.bgmElements[key];
-      if (!el) return;
+      const url = BGM_URLS[key];
+      if (!url) return;
 
-      this.unlocked = true;
       this._ensureContext();
 
-      const isSwitching = this.currentBgmKey !== key;
+      const isSwitching = this.loadedKey !== key;
       this.currentBgmKey = key;
 
-      // Always stop and reset the other BGM track first to prevent any overlap
-      this._stopOtherBgm(key);
+      this.bgmEl.loop = true;
+      this.bgmEl.muted = this.muted;
+      this.bgmEl.volume = this._effectiveBgmVolume();
 
-      // Recover automatically if a prior transient network/media error left el.error set
-      if (el.error || el.networkState === 3 /* NETWORK_NO_SOURCE */) {
-        el.src = AUDIO_PATHS.bgm[key];
-        el.load();
-      }
-
-      el.loop = true;
-      el.volume = this._effectiveBgmVolume();
-
-      if (isSwitching || restart) {
-        this._safeResetTime(el);
-      }
-
-      if (el.paused || isSwitching || restart) {
-        const playPromise = el.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-          playPromise.catch((err) => {
-            if (err && err.name === 'NotAllowedError') {
-              this.unlocked = false;
-              return;
-            }
-            if (err && err.name === 'AbortError') return;
-            if (this.currentBgmKey !== key) return;
-
-            // Retry once cleanly by reloading the MP3 before ever falling back to synth
-            if (this.bgmRetryCount[key] < 1) {
-              this.bgmRetryCount[key] += 1;
-              const freshUrl = `${AUDIO_PATHS.bgm[key]}&r=${Date.now()}`;
-              el.src = freshUrl;
-              el.load();
-              el.play().catch(() => {
-                if (this.currentBgmKey === key) {
-                  this._startSynthBgm(key);
-                }
-              });
-              return;
-            }
-
-            this._startSynthBgm(key);
-          });
+      // If switching tracks, or element previously errored, pause + reset + swap src cleanly
+      if (isSwitching || this.bgmEl.error) {
+        this.bgmEl.pause();
+        if (this.bgmEl.readyState >= 1 && this.bgmEl.currentTime > 0) {
+          try {
+            this.bgmEl.currentTime = 0;
+          } catch (_) {}
         }
-      }
-    }
-
-    _stopSynthBgm() {
-      if (this._synthTimer) {
-        clearInterval(this._synthTimer);
-        this._synthTimer = null;
-      }
-      if (this._synthGain && this.ctx) {
+        this.bgmEl.src = url;
+        this.loadedKey = key;
+      } else if (restart && this.bgmEl.readyState >= 1) {
         try {
-          this._synthGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.12);
+          this.bgmEl.currentTime = 0;
         } catch (_) {}
       }
+
+      if (this.bgmEl.paused || isSwitching || restart) {
+        this._attemptPlay(key);
+      }
     }
 
-    _startSynthBgm(mode) {
-      this._stopSynthBgm();
-      const ctx = this._ensureContext();
-      if (!ctx) return;
+    _attemptPlay(key) {
+      const label = BGM_LABELS[key] || key;
+      this._emitStatus(`⏳ 音樂狀態：載入中 — ${label}`);
 
-      this._synthGain = ctx.createGain();
-      this._synthGain.gain.value = Math.max(0.0001, this._effectiveBgmVolume() * 0.14);
-      this._synthGain.connect(ctx.destination);
-
-      const lobbyChords = [
-        [220.0, 261.63, 329.63, 392.0],
-        [174.61, 220.0, 261.63, 329.63],
-        [196.0, 246.94, 293.66, 349.23],
-        [164.81, 196.0, 246.94, 293.66],
-      ];
-      const gamePulse = [
-        [146.83, 220.0, 261.63],
-        [130.81, 196.0, 246.94],
-        [116.54, 174.61, 220.0],
-        [110.0, 164.81, 220.0],
-      ];
-
-      this._synthStep = 0;
-      const playBar = () => {
-        if (!this.ctx || this.ctx.state !== 'running') return;
-        const vol = this._effectiveBgmVolume();
-        if (vol <= 0.001) return;
-
-        const now = this.ctx.currentTime;
-        const seq = mode === 'game' ? gamePulse : lobbyChords;
-        const chord = seq[this._synthStep % seq.length];
-        this._synthStep++;
-
-        const dur = mode === 'game' ? 2.2 : 3.2;
-        chord.forEach((freq, idx) => {
-          const osc = this.ctx.createOscillator();
-          const g = this.ctx.createGain();
-          osc.type = idx === 0 ? 'triangle' : 'sine';
-          osc.frequency.setValueAtTime(freq, now);
-
-          g.gain.setValueAtTime(0.0001, now);
-          g.gain.exponentialRampToValueAtTime(idx === 0 ? 0.24 : 0.12, now + 0.18);
-          g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-
-          osc.connect(g);
-          g.connect(this._synthGain);
-          osc.start(now);
-          osc.stop(now + dur + 0.05);
+      const playPromise = this.bgmEl.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((err) => {
+          if (this.currentBgmKey !== key) return;
+          const name = err && err.name ? err.name : 'Error';
+          if (name === 'AbortError') return;
+          console.warn(`[AudioManager] play("${key}") rejected: ${name}`, err);
+          if (name === 'NotAllowedError') {
+            this._emitStatus(`⚠️ 瀏覽器攔截自動播放（${label}），再點擊畫面任意處即會播放`);
+          } else {
+            this._emitStatus(`⚠️ 播放失敗（${name}）— 下次點擊將自動重試`);
+          }
         });
-      };
-
-      playBar();
-      this._synthTimer = setInterval(playBar, mode === 'game' ? 2400 : 3400);
+      }
     }
 
     playSfx(name) {

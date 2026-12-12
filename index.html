@@ -283,7 +283,8 @@
               <span class="toggle-slider"></span>
             </label>
           </div>
-          <p class="setting-hint">支援自動讀取 <code>/audio/bgm_lobby.mp3</code>、<code>bgm_game.mp3</code> 與 <code>/audio/sfx/</code> 音檔；未放置音檔時自動以內建合成音效播放。</p>
+          <p id="bgm-status-note" class="setting-status-note">🎵 音樂狀態：待機中（點擊畫面按鈕後啟動）</p>
+          <p class="setting-hint">支援自動讀取 <code>/audio/bgm_lobby.mp3</code>、<code>bgm_game.mp3</code> 循環播放。</p>
         </div>
 
         <div class="settings-section">
@@ -513,9 +514,12 @@
   <!-- Toast Notification Container -->
   <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="/js/audio.js"></script>
+  <!-- Dedicated single BGM audio element (prevents overlap and preserves iOS/mobile gesture unlock across track switches) -->
+  <audio id="bgm-player" loop playsinline preload="none"></audio>
+
+  <script src="/js/audio.js?v=6"></script>
   <script src="/js/multiplayer.js"></script>
   <script src="/js/ai.js"></script>
-  <script src="/js/game.js"></script>
+  <script src="/js/game.js?v=6"></script>
 </body>
 </html>
