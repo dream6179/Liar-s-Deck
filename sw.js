@@ -1,4 +1,4 @@
-const CACHE_NAME = 'liars-deck-v3';
+const CACHE_NAME = 'liars-deck-v4';
 const ASSETS = [
   '/',
   '/styles.css',

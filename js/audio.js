@@ -8,7 +8,7 @@
 
   const AUDIO_PATHS = {
     bgm: {
-      lobby: '/audio/bgm_lobby.mp3',
+      lobby: '/audio/bgm_lobby.mp3?v=2',
       game: '/audio/bgm_game.mp3?v=2',
     },
     sfx: {
