@@ -418,9 +418,9 @@
           <div class="mp-endpoint-field">
             <label for="input-ws-url" class="setting-label">
               <span>🔌 Cloudflare Worker 位址</span>
-              <span class="setting-hint">自動記憶</span>
+              <span class="setting-hint">已預設連線伺服器</span>
             </label>
-            <input id="input-ws-url" class="text-input" type="url" placeholder="wss://liarsdeck-worker.你的子網域.workers.dev">
+            <input id="input-ws-url" class="text-input" type="url" value="wss://liarsdeck-worker.zhtttttt.workers.dev" placeholder="wss://liarsdeck-worker.zhtttttt.workers.dev">
           </div>
 
           <div id="tab-mp-create" class="mp-panel">
@@ -434,7 +434,7 @@
               </div>
             </div>
 
-            <div class="mp-status-box" id="mp-create-status">輸入 Worker 位址後點擊「建立並等待玩家」，或直接以 AI 補位體驗。</div>
+            <div class="mp-status-box" id="mp-create-status">點擊「建立並等待玩家」即可建立線上房間，或以 AI 補位單機體驗。</div>
 
             <div class="mp-footer-actions">
               <button id="btn-mp-host-connect" class="btn btn--primary" type="button">🚀 建立並等待玩家</button>
@@ -448,7 +448,7 @@
               <label for="input-join-code" class="sr-only">4 碼數字房號</label>
               <input id="input-join-code" class="join-code-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="例如 0482" autocomplete="off">
             </div>
-            <div class="mp-status-box" id="mp-join-status">輸入 4 碼數字房號與 Worker 位址後即可連線加入。</div>
+            <div class="mp-status-box" id="mp-join-status">輸入 4 碼數字房號後點擊「加入房間」即可連線。</div>
             <div class="mp-footer-actions">
               <button id="btn-mp-join-connect" class="btn btn--primary btn--full" type="button">🔑 加入房間</button>
             </div>
@@ -537,7 +537,7 @@
   <audio id="bgm-player" loop playsinline preload="none"></audio>
 
   <script src="/js/audio.js?v=9"></script>
-  <script src="/js/multiplayer.js?v=8"></script>
+  <script src="/js/multiplayer.js?v=10"></script>
   <script src="/js/ai.js"></script>
   <script src="/js/game.js?v=9"></script>
 </body>

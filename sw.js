@@ -1,11 +1,11 @@
-const CACHE_NAME = 'liars-deck-v9';
+const CACHE_NAME = 'liars-deck-v10';
 const ASSETS = [
   '/',
   '/styles.css?v=9',
   '/manifest.json',
   '/js/audio.js?v=9',
   '/js/ai.js',
-  '/js/multiplayer.js?v=8',
+  '/js/multiplayer.js?v=10',
   '/js/game.js?v=9',
   '/icons/icon.svg',
   '/icons/icon-192.png',

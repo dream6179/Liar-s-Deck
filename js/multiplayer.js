@@ -4,6 +4,7 @@
  */
 (function () {
   const ENDPOINT_STORAGE_KEY = 'liars_deck_ws_endpoint_v1';
+  const DEFAULT_ENDPOINT = 'wss://liarsdeck-worker.zhtttttt.workers.dev';
   const PING_INTERVAL_MS = 25_000;
 
   class MultiplayerClient {
@@ -60,14 +61,15 @@
 
     _loadSavedEndpoint() {
       try {
-        return localStorage.getItem(ENDPOINT_STORAGE_KEY) || '';
-      } catch (_) {
-        return '';
-      }
+        const saved = (localStorage.getItem(ENDPOINT_STORAGE_KEY) || '').trim();
+        if (saved) return saved;
+      } catch (_) {}
+      return DEFAULT_ENDPOINT;
     }
 
     saveEndpoint(raw) {
-      this.endpoint = (raw || '').trim();
+      const cleaned = (raw || '').trim();
+      this.endpoint = cleaned || DEFAULT_ENDPOINT;
       try {
         localStorage.setItem(ENDPOINT_STORAGE_KEY, this.endpoint);
       } catch (_) {}
@@ -91,9 +93,12 @@
         return false;
       }
 
-      const rawEndpoint = endpoint !== undefined ? endpoint : this.endpoint;
+      const rawEndpoint =
+        endpoint !== undefined && String(endpoint).trim()
+          ? String(endpoint).trim()
+          : this.endpoint || DEFAULT_ENDPOINT;
       this.saveEndpoint(rawEndpoint);
-      const base = MultiplayerClient.normalizeEndpoint(rawEndpoint);
+      const base = MultiplayerClient.normalizeEndpoint(this.endpoint);
 
       // Reset prior connection without clearing session if reconnecting to the same room
       const sameRoom = this.roomCode === code;
