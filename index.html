@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=8">
+  <link rel="stylesheet" href="/styles.css?v=9">
 </head>
 <body>
   <!-- Subtle tabletop noise & ambient shimmer backdrop -->
@@ -275,16 +275,6 @@
             </label>
             <input id="slider-sfx" class="range-slider" type="range" min="0" max="100" value="80">
           </div>
-
-          <div class="setting-toggle-row">
-            <span><span class="emoji-icon">🔇</span> 靜音總開關</span>
-            <label class="toggle-switch">
-              <input id="toggle-mute" type="checkbox">
-              <span class="toggle-slider"></span>
-            </label>
-          </div>
-          <p id="bgm-status-note" class="setting-status-note">🎵 音樂狀態：待機中（點擊畫面按鈕後啟動）</p>
-          <p class="setting-hint">支援自動讀取 <code>/audio/bgm_lobby.mp3</code>、<code>bgm_game.mp3</code> 循環播放。</p>
         </div>
 
         <div class="settings-section">
@@ -546,9 +536,9 @@
   <!-- Dedicated single BGM audio element (prevents overlap and preserves iOS/mobile gesture unlock across track switches) -->
   <audio id="bgm-player" loop playsinline preload="none"></audio>
 
-  <script src="/js/audio.js?v=6"></script>
+  <script src="/js/audio.js?v=9"></script>
   <script src="/js/multiplayer.js?v=8"></script>
   <script src="/js/ai.js"></script>
-  <script src="/js/game.js?v=8"></script>
+  <script src="/js/game.js?v=9"></script>
 </body>
 </html>

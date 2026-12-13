@@ -1,7 +1,7 @@
 /**
  * 🎵 AudioManager — Single DOM <audio id="bgm-player"> engine for zero-overlap
  * Lobby & Game BGM playback with preserved mobile/iOS gesture unlock,
- * automatic gesture recovery, live status reporting, and Web Audio SFX.
+ * automatic gesture recovery, failsafe unmuted startup, and Web Audio SFX.
  */
 (function () {
   const STORAGE_KEY = 'liars_deck_audio_v1';
@@ -11,23 +11,17 @@
     game: './audio/bgm_game.mp3?v=4',
   };
 
-  const BGM_LABELS = {
-    lobby: '大廳音樂（bgm_lobby.mp3）',
-    game: '遊戲音樂（bgm_game.mp3）',
-  };
-
   class AudioManager {
     constructor() {
       const saved = this._loadPrefs();
       this.bgmVolume = saved.bgmVolume;
       this.sfxVolume = saved.sfxVolume;
-      this.muted = saved.muted;
+      // Always start unmuted and ignore/clear any stale muted flag from localStorage
+      this.muted = false;
 
       this.ctx = null;
       this.currentBgmKey = null;
       this.loadedKey = null;
-      this.statusListeners = [];
-      this.lastStatusText = '🎵 音樂狀態：待機中（點擊畫面按鈕後啟動）';
 
       // Reuse the single DOM <audio id="bgm-player"> element (or create one if missing)
       const domEl = typeof document !== 'undefined' ? document.getElementById('bgm-player') : null;
@@ -35,25 +29,11 @@
       this.bgmEl.loop = true;
       this.bgmEl.preload = 'none';
       this.bgmEl.volume = this._effectiveBgmVolume();
-      this.bgmEl.muted = this.muted;
-
-      this.bgmEl.addEventListener('playing', () => {
-        const label = BGM_LABELS[this.currentBgmKey] || '';
-        this._emitStatus(`🎵 音樂狀態：播放中 — ${label}`);
-      });
-
-      this.bgmEl.addEventListener('pause', () => {
-        if (this.currentBgmKey) {
-          const label = BGM_LABELS[this.currentBgmKey] || '';
-          this._emitStatus(`⏸️ 音樂狀態：已暫停 — ${label}`);
-        }
-      });
+      this.bgmEl.muted = false;
 
       this.bgmEl.addEventListener('error', () => {
         const code = this.bgmEl.error ? this.bgmEl.error.code : 'unknown';
-        const label = BGM_LABELS[this.currentBgmKey] || this.currentBgmKey || 'BGM';
-        console.warn(`[AudioManager] ${label} error code=${code}`);
-        this._emitStatus(`⚠️ 音樂載入異常（code=${code}）— 下次點擊將自動重試`);
+        console.warn(`[AudioManager] BGM "${this.currentBgmKey || 'unknown'}" error code=${code}`);
       });
 
       // Automatic recovery: if a track was requested (currentBgmKey !== null)
@@ -67,29 +47,26 @@
       }
     }
 
-    onStatus(fn) {
-      this.statusListeners.push(fn);
-      fn(this.lastStatusText);
-    }
-
-    _emitStatus(text) {
-      this.lastStatusText = text;
-      this.statusListeners.forEach((fn) => fn(text));
-    }
-
     _loadPrefs() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          return {
-            bgmVolume: typeof parsed.bgmVolume === 'number' ? parsed.bgmVolume : 0.5,
-            sfxVolume: typeof parsed.sfxVolume === 'number' ? parsed.sfxVolume : 0.8,
-            muted: Boolean(parsed.muted),
-          };
+          const bgmVolume = typeof parsed.bgmVolume === 'number' ? parsed.bgmVolume : 0.5;
+          const sfxVolume = typeof parsed.sfxVolume === 'number' ? parsed.sfxVolume : 0.8;
+          // Clear legacy persisted muted state so users can never be stuck muted
+          if (parsed.muted) {
+            try {
+              localStorage.setItem(
+                STORAGE_KEY,
+                JSON.stringify({ bgmVolume, sfxVolume, muted: false })
+              );
+            } catch (_) {}
+          }
+          return { bgmVolume, sfxVolume };
         }
       } catch (_) {}
-      return { bgmVolume: 0.5, sfxVolume: 0.8, muted: false };
+      return { bgmVolume: 0.5, sfxVolume: 0.8 };
     }
 
     _savePrefs() {
@@ -99,7 +76,7 @@
           JSON.stringify({
             bgmVolume: this.bgmVolume,
             sfxVolume: this.sfxVolume,
-            muted: this.muted,
+            muted: false,
           })
         );
       } catch (_) {}
@@ -134,17 +111,9 @@
 
     setMuted(muted) {
       this.muted = Boolean(muted);
-      this._savePrefs();
       this._applyVolumes();
-      if (this.muted) {
-        this._emitStatus('🔇 音樂狀態：已靜音');
-      } else if (this.currentBgmKey) {
-        if (this.bgmEl.paused && this.bgmVolume > 0) {
-          this._attemptPlay(this.currentBgmKey);
-        } else {
-          const label = BGM_LABELS[this.currentBgmKey] || '';
-          this._emitStatus(`🎵 音樂狀態：播放中 — ${label}`);
-        }
+      if (!this.muted && this.currentBgmKey && this.bgmEl.paused && this.bgmVolume > 0) {
+        this._attemptPlay(this.currentBgmKey);
       }
     }
 
@@ -174,7 +143,6 @@
         } catch (_) {}
       }
       this.currentBgmKey = null;
-      this._emitStatus('⏹️ 音樂狀態：已停止');
     }
 
     /**
@@ -216,9 +184,6 @@
     }
 
     _attemptPlay(key) {
-      const label = BGM_LABELS[key] || key;
-      this._emitStatus(`⏳ 音樂狀態：載入中 — ${label}`);
-
       const playPromise = this.bgmEl.play();
       if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch((err) => {
@@ -226,11 +191,6 @@
           const name = err && err.name ? err.name : 'Error';
           if (name === 'AbortError') return;
           console.warn(`[AudioManager] play("${key}") rejected: ${name}`, err);
-          if (name === 'NotAllowedError') {
-            this._emitStatus(`⚠️ 瀏覽器攔截自動播放（${label}），再點擊畫面任意處即會播放`);
-          } else {
-            this._emitStatus(`⚠️ 播放失敗（${name}）— 下次點擊將自動重試`);
-          }
         });
       }
     }

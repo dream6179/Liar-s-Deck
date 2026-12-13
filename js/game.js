@@ -93,11 +93,6 @@
       this._initPwa();
       this._syncAudioUi();
       this._initMultiplayerDefaults();
-      if (this.dom.bgmStatusNote && typeof this.audio.onStatus === 'function') {
-        this.audio.onStatus((text) => {
-          this.dom.bgmStatusNote.textContent = text;
-        });
-      }
     }
 
     _cacheDom() {
@@ -176,8 +171,6 @@
         valBgm: document.getElementById('val-bgm'),
         sliderSfx: document.getElementById('slider-sfx'),
         valSfx: document.getElementById('val-sfx'),
-        toggleMute: document.getElementById('toggle-mute'),
-        bgmStatusNote: document.getElementById('bgm-status-note'),
         btnInstallPwa: document.getElementById('btn-install-pwa'),
         installPwaText: document.getElementById('install-pwa-text'),
         installPwaStatus: document.getElementById('install-pwa-status'),
@@ -309,10 +302,6 @@
         this.audio.setSfxVolume(pct / 100);
       });
       this.dom.sliderSfx.addEventListener('change', () => this.audio.playSfx('card_place'));
-      this.dom.toggleMute.addEventListener('change', (e) => {
-        this.audio.setMuted(e.target.checked);
-        this._syncAudioUi();
-      });
 
       // PWA Install & Share
       this.dom.btnInstallPwa.addEventListener('click', () => this._handleInstallPwa());
@@ -487,8 +476,9 @@
       this.dom.valBgm.textContent = `${bgmPct}%`;
       this.dom.sliderSfx.value = sfxPct;
       this.dom.valSfx.textContent = `${sfxPct}%`;
-      this.dom.toggleMute.checked = this.audio.muted;
-      this.dom.lobbyMuteIcon.textContent = this.audio.muted ? '🔇' : '🔊';
+      if (this.dom.lobbyMuteIcon) {
+        this.dom.lobbyMuteIcon.textContent = this.audio.muted ? '🔇' : '🔊';
+      }
     }
 
     /* ==================== PWA & Share ==================== */
