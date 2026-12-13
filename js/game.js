@@ -198,7 +198,6 @@
         mpRoomCode: document.getElementById('mp-room-code'),
         btnMpGenerate: document.getElementById('btn-mp-generate'),
         btnMpCopyCode: document.getElementById('btn-mp-copy-code'),
-        inputWsUrl: document.getElementById('input-ws-url'),
         mpCreateStatus: document.getElementById('mp-create-status'),
         btnMpHostConnect: document.getElementById('btn-mp-host-connect'),
         btnMpStartAiFill: document.getElementById('btn-mp-start-ai-fill'),
@@ -348,10 +347,6 @@
         });
       });
 
-      this.dom.inputWsUrl.addEventListener('change', () => {
-        this.mp.saveEndpoint(this.dom.inputWsUrl.value);
-      });
-
       // Restrict join code input to digits only
       this.dom.inputJoinCode.addEventListener('input', (e) => {
         e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
@@ -380,7 +375,6 @@
           this.dom.btnMpCopyCode.disabled = false;
         }
         this.mp.connect({
-          endpoint: this.dom.inputWsUrl.value,
           roomCode: code,
           playerName: this.playerName,
           avatar: PLAYER_AVATARS[this.playerAvatarIdx],
@@ -404,7 +398,6 @@
           return;
         }
         this.mp.connect({
-          endpoint: this.dom.inputWsUrl.value,
           roomCode: code,
           playerName: this.playerName,
           avatar: PLAYER_AVATARS[this.playerAvatarIdx],
@@ -613,18 +606,9 @@
     }
 
     _initMultiplayerDefaults() {
-      if (this.dom.inputWsUrl && this.mp.endpoint) {
-        this.dom.inputWsUrl.value = this.mp.endpoint;
-      }
-
-      // Support invite links like ?room=0482&ws=wss://...
+      // Support invite links like ?room=0482
       try {
         const params = new URLSearchParams(window.location.search);
-        const wsParam = params.get('ws');
-        if (wsParam && this.dom.inputWsUrl) {
-          this.dom.inputWsUrl.value = wsParam;
-          this.mp.saveEndpoint(wsParam);
-        }
         const roomParam = (params.get('room') || '').replace(/\D/g, '');
         if (window.MultiplayerClient.isValidRoomCode(roomParam)) {
           this.dom.inputJoinCode.value = roomParam;
@@ -667,8 +651,6 @@
 
       const inviteUrl = new URL(window.location.origin + window.location.pathname);
       inviteUrl.searchParams.set('room', code);
-      const endpoint = (this.dom.inputWsUrl.value || this.mp.endpoint || '').trim();
-      if (endpoint) inviteUrl.searchParams.set('ws', endpoint);
 
       const urlStr = inviteUrl.toString();
       if (navigator.share) {

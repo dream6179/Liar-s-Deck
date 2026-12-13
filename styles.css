@@ -1787,14 +1787,13 @@ button {
 .room-code-actions {
   display: flex;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
 }
 
-.mp-endpoint-field {
-  margin-bottom: 12px;
+.room-code-actions .btn {
+  white-space: nowrap;
 }
 
-.text-input,
 .join-code-input {
   width: 100%;
   margin-top: 6px;
@@ -1803,16 +1802,6 @@ button {
   background: #FFFDF8;
   border: 1.5px solid var(--border-medium);
   color: var(--text-primary);
-  font-size: 0.9rem;
-  outline: none;
-}
-
-.text-input:focus,
-.join-code-input:focus {
-  border-color: var(--accent-gold);
-}
-
-.join-code-input {
   text-align: center;
   font-family: 'Courier New', monospace;
   font-size: 1.6rem;
@@ -1820,6 +1809,11 @@ button {
   letter-spacing: 0.32em;
   text-transform: uppercase;
   margin-bottom: 14px;
+  outline: none;
+}
+
+.join-code-input:focus {
+  border-color: var(--accent-gold);
 }
 
 .mp-status-box {
@@ -1833,14 +1827,22 @@ button {
 }
 
 .mp-footer-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
-  flex-wrap: wrap;
 }
 
 .mp-footer-actions .btn {
-  flex: 1;
-  min-width: 150px;
+  min-width: 0;
+  width: 100%;
+  white-space: nowrap;
+  padding: 11px 12px;
+  font-size: 0.92rem;
+  gap: 6px;
+}
+
+.mp-footer-actions .btn--full {
+  grid-column: 1 / -1;
 }
 
 .room-code-box--compact {
@@ -2430,6 +2432,21 @@ button {
   .showdown-cards .playing-card--sm {
     width: 60px;
     height: 86px;
+  }
+
+  .mp-footer-actions {
+    gap: 8px;
+  }
+
+  .mp-footer-actions .btn {
+    padding: 10px 8px;
+    font-size: 0.84rem;
+    gap: 5px;
+  }
+
+  .room-code-actions .btn {
+    padding: 7px 10px;
+    font-size: 0.82rem;
   }
 }
 

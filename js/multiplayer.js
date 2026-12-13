@@ -1,17 +1,15 @@
 /**
  * 🌐 MultiplayerClient — 4-digit numeric room code generator & WebSocket client
- * for Cloudflare Workers + Durable Objects (liarsdeck-worker / LiarsDeckRoom).
+ * wired directly to the deployed Liar's Deck multiplayer Worker.
  */
 (function () {
-  const ENDPOINT_STORAGE_KEY = 'liars_deck_ws_endpoint_v1';
-  const DEFAULT_ENDPOINT = 'wss://liarsdeck-worker.zhtttttt.workers.dev';
+  const DEFAULT_WORKER_URL = 'wss://liarsdeck-worker.zhtttttt.workers.dev';
   const PING_INTERVAL_MS = 25_000;
 
   class MultiplayerClient {
     constructor() {
       this.ws = null;
       this.roomCode = null;
-      this.endpoint = this._loadSavedEndpoint();
       this.isHost = false;
       this.connected = false;
       this.playerId = null;
@@ -19,6 +17,11 @@
       this._pingTimer = null;
       this._intentionalClose = false;
       this.listeners = { status: [], message: [], close: [] };
+
+      // Clear any legacy custom endpoint cache so users always connect to DEFAULT_WORKER_URL
+      try {
+        localStorage.removeItem('liars_deck_ws_endpoint_v1');
+      } catch (_) {}
     }
 
     /**
@@ -37,42 +40,9 @@
       return typeof code === 'string' && /^\d{4}$/.test(code.trim());
     }
 
-    /**
-     * Normalize user-supplied Worker URL into a clean ws(s)://.../room base URL.
-     */
-    static normalizeEndpoint(raw) {
-      if (!raw || typeof raw !== 'string') return '';
-      let trimmed = raw.trim().replace(/\/+$/, '');
-      if (!trimmed) return '';
-
-      if (trimmed.startsWith('https://')) {
-        trimmed = 'wss://' + trimmed.slice('https://'.length);
-      } else if (trimmed.startsWith('http://')) {
-        trimmed = 'ws://' + trimmed.slice('http://'.length);
-      } else if (!trimmed.startsWith('wss://') && !trimmed.startsWith('ws://')) {
-        trimmed = 'wss://' + trimmed;
-      }
-
-      if (!/\/(?:room|ws)$/i.test(trimmed)) {
-        trimmed += '/room';
-      }
-      return trimmed;
-    }
-
-    _loadSavedEndpoint() {
-      try {
-        const saved = (localStorage.getItem(ENDPOINT_STORAGE_KEY) || '').trim();
-        if (saved) return saved;
-      } catch (_) {}
-      return DEFAULT_ENDPOINT;
-    }
-
-    saveEndpoint(raw) {
-      const cleaned = (raw || '').trim();
-      this.endpoint = cleaned || DEFAULT_ENDPOINT;
-      try {
-        localStorage.setItem(ENDPOINT_STORAGE_KEY, this.endpoint);
-      } catch (_) {}
+    static getWorkerRoomBaseUrl() {
+      const trimmed = DEFAULT_WORKER_URL.replace(/\/+$/, '');
+      return /\/(?:room|ws)$/i.test(trimmed) ? trimmed : `${trimmed}/room`;
     }
 
     on(event, fn) {
@@ -83,7 +53,7 @@
       (this.listeners[event] || []).forEach((fn) => fn(payload));
     }
 
-    connect({ endpoint, roomCode, playerName, avatar, isHost }) {
+    connect({ roomCode, playerName, avatar, isHost }) {
       const code = String(roomCode || '').trim();
       if (!MultiplayerClient.isValidRoomCode(code)) {
         this._emit('status', {
@@ -93,12 +63,7 @@
         return false;
       }
 
-      const rawEndpoint =
-        endpoint !== undefined && String(endpoint).trim()
-          ? String(endpoint).trim()
-          : this.endpoint || DEFAULT_ENDPOINT;
-      this.saveEndpoint(rawEndpoint);
-      const base = MultiplayerClient.normalizeEndpoint(this.endpoint);
+      const base = MultiplayerClient.getWorkerRoomBaseUrl();
 
       // Reset prior connection without clearing session if reconnecting to the same room
       const sameRoom = this.roomCode === code;
@@ -106,14 +71,6 @@
 
       this.roomCode = code;
       this.isHost = Boolean(isHost);
-
-      if (!base) {
-        this._emit('status', {
-          type: 'standby',
-          message: `房號 ${code} 已產生！請填入 Cloudflare Worker 位址（如 wss://liarsdeck-worker.你的子網域.workers.dev）即可連線，或點「以 AI 補位開局」單機遊玩。`,
-        });
-        return false;
-      }
 
       const params = new URLSearchParams({
         name: (playerName || '玩家').trim().slice(0, 12),
@@ -160,7 +117,7 @@
           if (this.ws !== ws) return;
           this._emit('status', {
             type: 'error',
-            message: `無法連線至伺服器（請確認 Worker 位址是否正確並已部署）。仍可使用「以 AI 補位開局」遊玩。`,
+            message: '暫時無法連線至對戰伺服器，請稍後重試或先以 AI 補位開局。',
           });
         });
 
@@ -256,5 +213,6 @@
     }
   }
 
+  MultiplayerClient.DEFAULT_WORKER_URL = DEFAULT_WORKER_URL;
   window.MultiplayerClient = MultiplayerClient;
 })();
